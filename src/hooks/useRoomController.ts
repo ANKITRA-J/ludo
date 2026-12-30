@@ -817,11 +817,14 @@ export function useRoomController() {
               }
             }
 
-            if (!local || msg.state.version >= local.version || msg.state.hostClientId !== local.hostClientId) {
+            if (!local || msg.state.version > local.version || msg.state.hostClientId !== local.hostClientId) {
               setClockOffsetMs(msg.state.serverNowMs - Date.now());
               roomStateRef.current = msg.state;
               setRoomState(msg.state);
               observeStateEffects(msg.state);
+            } else if (msg.state.version === local.version) {
+              // Skip redundant setRoomState so live rAF pawn hops & dice spins are NEVER interrupted by heartbeats!
+              setClockOffsetMs(msg.state.serverNowMs - Date.now());
             }
           } else if (msg.kind === 'ACTION') {
             if (isHostRef.current) {
@@ -854,6 +857,14 @@ export function useRoomController() {
             lastSeenByClientRef.current.set(msg.clientId, Date.now());
             if (isHostRef.current) {
               transport.sendToPeer({ kind: 'PONG', t: msg.t, serverNowMs: Date.now() }, peerId);
+              // Self-heal dropped WebRTC packets immediately if peer is behind on version!
+              const hostState = roomStateRef.current;
+              if (hostState && msg.version !== undefined && msg.version < hostState.version) {
+                transport.sendToPeer(
+                  { kind: 'STATE', state: { ...hostState, serverNowMs: Date.now() } },
+                  peerId,
+                );
+              }
             }
           } else if (msg.kind === 'PONG') {
             lastHostHeartbeatRef.current = Date.now();
@@ -1214,20 +1225,24 @@ export function useRoomController() {
     return () => window.clearInterval(tick);
   }, [commitHostState, ensureHostSeed, pushToast, roomState !== null]);
 
-  // Periodic keep-alive ping from non-host clients
+  // Fast keep-alive & self-healing version sync ping
   useEffect(() => {
     if (!roomState) return;
     const pingTimer = window.setInterval(() => {
       if (!isHostRef.current) {
-        transportRef.current?.broadcast({ kind: 'PING', clientId: clientIdRef.current, t: Date.now() });
+        transportRef.current?.broadcast({
+          kind: 'PING',
+          clientId: clientIdRef.current,
+          t: Date.now(),
+          version: roomStateRef.current?.version,
+        });
       } else if (roomStateRef.current) {
-        // Periodic lightweight heartbeat state broadcast so clients stay synced & detect host liveness
         transportRef.current?.broadcast({
           kind: 'STATE',
           state: { ...roomStateRef.current, serverNowMs: Date.now() },
         });
       }
-    }, 2000);
+    }, 1100);
     return () => window.clearInterval(pingTimer);
   }, [roomState !== null]);
 

@@ -179,6 +179,6 @@ export type NetMessage =
   | { kind: 'REACTION'; reaction: ReactionMessage }
   | { kind: 'CHAT'; message: ChatMessage }
   | { kind: 'HOST_HANDOFF'; state: RoomState; nextHostClientId: string }
-  | { kind: 'PING'; clientId: string; t: number }
+  | { kind: 'PING'; clientId: string; t: number; version?: number }
   | { kind: 'PONG'; t: number; serverNowMs: number }
   | { kind: 'REJECT'; targetClientId: string; message: string };

@@ -69,12 +69,16 @@ export function LudoBoard({
   reactions = [],
 }: LudoBoardProps) {
   const geom = useMemo(() => getBoardGeometry(board.seatsPerBoard), [board.seatsPerBoard]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  // Avoid redundant React state churn every 100ms — animate timer rings directly on SVG DOM!
   const [shaking, setShaking] = useState(false);
   const [bursts, setBursts] = useState<BurstEffect[]>([]);
   const [comets, setComets] = useState<CometDot[]>([]);
   const [dieSpinning, setDieSpinning] = useState(false);
 
+  const boardHostRef = useRef<HTMLDivElement | null>(null);
+  const [boardSidePx, setBoardSidePx] = useState<number | null>(null);
+  const arenaRingRef = useRef<SVGCircleElement | null>(null);
+  const badgeRingRefs = useRef<Map<number, SVGCircleElement>>(new Map());
   const tokenElsRef = useRef<Map<string, SVGGElement>>(new Map());
   const shadowElsRef = useRef<Map<string, SVGEllipseElement>>(new Map());
   const bodyElsRef = useRef<Map<string, SVGGElement>>(new Map());
@@ -86,21 +90,29 @@ export function LudoBoard({
   const cometSeqRef = useRef(0);
   const activeKeysRef = useRef<Set<string>>(new Set());
 
-  // Track exact 820ms rAF 3D physics throw window so PASS/AUTO labels never spoil the roll mid-air!
+  // Measure available container so the walnut frame is ALWAYS a mathematically exact square on every viewport!
+  useLayoutEffect(() => {
+    const el = boardHostRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const side = Math.floor(Math.min(rect.width, rect.height));
+      if (side > 0) setBoardSidePx(side);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Track exact 760ms canvas 3D roll window so PASS/AUTO labels never spoil mid-air!
   useEffect(() => {
     if (board.rollSeq === 0 || board.rollSeq === lastRollSeqRef.current) return;
     lastRollSeqRef.current = board.rollSeq;
     setDieSpinning(true);
-    const done = window.setTimeout(() => setDieSpinning(false), 820);
+    const done = window.setTimeout(() => setDieSpinning(false), 760);
     return () => window.clearTimeout(done);
   }, [board.rollSeq]);
-
-  // Smooth timer tick driving center arena ring & badge arcs
-  useEffect(() => {
-    if (board.status !== 'playing') return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 100);
-    return () => window.clearInterval(id);
-  }, [board.status]);
 
   // Direct DOM pose updater (zero React re-renders per frame -> locked 60/120fps!)
   const applyTokenPose = (
@@ -405,10 +417,47 @@ export function LudoBoard({
 
   const activeSeat = board.seats[board.turnSeatIndex];
   const activeColor = getSeatColor(activeSeat?.colorIndex ?? 0);
-  const serverNow = nowMs + clockOffsetMs;
-  const remainingMs = Math.max(0, board.turnDeadlineMs - serverNow);
-  const timerRatio = board.status === 'playing' ? Math.min(1, remainingMs / (turnTimerSec * 1000)) : 0;
-  const timerStroke = timerRatio > 0.45 ? activeColor.light : timerRatio > 0.2 ? '#F59E0B' : '#EF4444';
+
+  // Center 3D Dice Arena dimensions scaled accurately for 2P/4P vs 6P vs 8P!
+  const arenaR = geom.seatsPerBoard === 8 ? 86 : geom.seatsPerBoard === 6 ? 72 : 54;
+  const arenaDiameterPct = ((arenaR * 2) / geom.viewBoxSize) * 100;
+  const arenaRingCirc = 2 * Math.PI * (arenaR + 5);
+
+  // Zero-React-re-render direct SVG DOM timer ring animator (butter-smooth 60fps, never interrupts pawn hops!)
+  useEffect(() => {
+    if (board.status !== 'playing') return;
+    let rafId = 0;
+    const badgeR = geom.seatsPerBoard === 8 ? 14.5 : geom.seatsPerBoard === 6 ? 17.5 : 23;
+    const badgeCirc = 2 * Math.PI * (badgeR + 4);
+    const tick = () => {
+      const rem = Math.max(0, board.turnDeadlineMs - (Date.now() + clockOffsetMs));
+      const ratio = Math.min(1, rem / (turnTimerSec * 1000));
+      const stroke = ratio > 0.45 ? activeColor.light : ratio > 0.2 ? '#F59E0B' : '#EF4444';
+
+      const ar = arenaRingRef.current;
+      if (ar) {
+        ar.setAttribute('stroke-dashoffset', (arenaRingCirc * (1 - ratio)).toFixed(2));
+        ar.setAttribute('stroke', stroke);
+      }
+      const br = badgeRingRefs.current.get(board.turnSeatIndex);
+      if (br) {
+        br.setAttribute('stroke-dashoffset', (badgeCirc * (1 - ratio)).toFixed(2));
+        br.setAttribute('stroke', stroke);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    board.status,
+    board.turnDeadlineMs,
+    board.turnSeatIndex,
+    clockOffsetMs,
+    turnTimerSec,
+    activeColor.light,
+    arenaRingCirc,
+    geom.seatsPerBoard,
+  ]);
 
   const isMyTurnToRoll =
     board.status === 'playing' &&
@@ -434,11 +483,10 @@ export function LudoBoard({
     [isMyTurnToMove, board.legalMoves],
   );
 
-  // Center 3D Dice Arena dimensions scaled accurately for 2P/4P vs 6P vs 8P!
-  const arenaR = geom.seatsPerBoard === 8 ? 86 : geom.seatsPerBoard === 6 ? 72 : 54;
-  const arenaDiameterPct = ((arenaR * 2) / geom.viewBoxSize) * 100;
-  const cubeCqw = geom.seatsPerBoard === 8 ? 8.6 : geom.seatsPerBoard === 6 ? 7.3 : 5.7;
-  const arenaRingCirc = 2 * Math.PI * (arenaR + 5);
+  // Pixel-exact arena/cube dimensions driven by boardSidePx (no flaky cqw / preserve-3d!)
+  const resolvedSide = boardSidePx ?? 520;
+  const arenaPx = Math.max(64, Math.round((resolvedSide - 20) * (arenaDiameterPct / 100)));
+  const cubePx = Math.max(30, Math.round(arenaPx * (geom.seatsPerBoard === 8 ? 0.5 : 0.54)));
 
   const diceLabel =
     board.status === 'finished' || dieSpinning
@@ -535,24 +583,6 @@ export function LudoBoard({
     out.sort((a, b) => a.zOrder - b.zOrder);
     return { renderTokens: out, stackBadges: badges };
   }, [board.seats, board.turnSeatIndex, board.lastMove, geom, legalSet]);
-
-  const boardHostRef = useRef<HTMLDivElement | null>(null);
-  const [boardSidePx, setBoardSidePx] = useState<number | null>(null);
-
-  // Measure available container so the walnut frame is ALWAYS a mathematically exact square on every viewport!
-  useLayoutEffect(() => {
-    const el = boardHostRef.current;
-    if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      const side = Math.floor(Math.min(rect.width, rect.height));
-      if (side > 0) setBoardSidePx(side);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
   const vb = geom.viewBoxSize;
 
@@ -743,7 +773,6 @@ export function LudoBoard({
                       fill="#181a20"
                       stroke="rgba(255,255,255,0.14)"
                       strokeWidth="2.5"
-                      filter={`url(#yard-elev-${board.boardId})`}
                     />
                     {isActive && (
                       <rect
@@ -775,7 +804,6 @@ export function LudoBoard({
                       fill="#181a20"
                       stroke={isActive ? color.light : 'rgba(255,255,255,0.14)'}
                       strokeWidth={isActive ? 3.5 : 2.2}
-                      filter={`url(#yard-elev-${board.boardId})`}
                     />
                   </>
                 )}
@@ -806,7 +834,7 @@ export function LudoBoard({
             );
           })}
 
-          {/* Raised 3D Cushion Track Tiles */}
+          {/* Crisp fast SVG track tiles (zero per-tile Gaussian blur filters -> locked 60/120fps!) */}
           {geom.trackTiles.map((tile) => {
             const ownerColor =
               tile.ownerColorIndex !== undefined ? getSeatColor(tile.ownerColorIndex) : null;
@@ -818,7 +846,7 @@ export function LudoBoard({
               : `url(#tile-bevel-${board.boardId})`;
 
             return (
-              <g key={`track-${tile.index}`} filter={`url(#tile-lift-${board.boardId})`}>
+              <g key={`track-${tile.index}`}>
                 <polygon
                   points={polygonToPointsAttr(tile.polygon)}
                   fill={fill}
@@ -903,11 +931,12 @@ export function LudoBoard({
               />
             )}
 
+            {/* Soft vector contact shadow under brass bezel (zero blur filter lag!) */}
+            <circle r={arenaR + 13} cy="4" fill="rgba(0,0,0,0.42)" />
             {/* Outer satin brass bezel */}
             <circle
               r={arenaR + 9}
               fill={`url(#brass-ring-${board.boardId})`}
-              filter={`url(#arena-shadow-${board.boardId})`}
             />
 
             {/* Recessed obsidian graphite well */}
@@ -928,15 +957,15 @@ export function LudoBoard({
             />
             {board.status === 'playing' && (
               <circle
+                ref={arenaRingRef}
                 r={arenaR + 5}
                 fill="none"
-                stroke={timerStroke}
+                stroke={activeColor.light}
                 strokeWidth="5"
                 strokeLinecap="round"
                 strokeDasharray={arenaRingCirc}
-                strokeDashoffset={arenaRingCirc * (1 - timerRatio)}
+                strokeDashoffset={0}
                 transform="rotate(-90)"
-                style={{ transition: 'stroke-dashoffset 120ms linear, stroke 240ms ease' }}
               />
             )}
           </g>
@@ -957,13 +986,17 @@ export function LudoBoard({
                     <circle r={r + 7} fill="#1d1d1f" opacity="0.92" />
                     <circle r={r + 4} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="4" />
                     <circle
+                      ref={(el) => {
+                        if (el) badgeRingRefs.current.set(yard.seatIndex, el);
+                        else badgeRingRefs.current.delete(yard.seatIndex);
+                      }}
                       r={r + 4}
                       fill="none"
-                      stroke={timerStroke}
+                      stroke={activeColor.light}
                       strokeWidth="4"
                       strokeLinecap="round"
                       strokeDasharray={circ}
-                      strokeDashoffset={circ * (1 - timerRatio)}
+                      strokeDashoffset={0}
                       transform="rotate(-90)"
                     />
                   </>
@@ -974,7 +1007,6 @@ export function LudoBoard({
                   stroke={isActive ? '#fff8db' : col.light}
                   strokeWidth={2.5}
                   opacity={seat.status === 'kicked' ? 0.45 : 1}
-                  filter={`url(#tile-lift-${board.boardId})`}
                 />
                 <text
                   textAnchor="middle"
@@ -1028,7 +1060,9 @@ export function LudoBoard({
                 }}
                 className="token-node"
                 style={{
-                  transform: `translate3d(${tok.x.toFixed(2)}px, ${tok.y.toFixed(2)}px, 0)`,
+                  transform: activeKeysRef.current.has(tok.key)
+                    ? undefined
+                    : `translate3d(${tok.x.toFixed(2)}px, ${tok.y.toFixed(2)}px, 0)`,
                   cursor: isLegal ? 'pointer' : 'default',
                 }}
                 onClick={(e) => {
@@ -1058,7 +1092,12 @@ export function LudoBoard({
                     if (el) bodyElsRef.current.set(tok.key, el);
                     else bodyElsRef.current.delete(tok.key);
                   }}
-                  style={{ transform: `scale(${tok.scale.toFixed(3)})`, transformOrigin: '0 0' }}
+                  style={{
+                    transform: activeKeysRef.current.has(tok.key)
+                      ? undefined
+                      : `scale(${tok.scale.toFixed(3)})`,
+                    transformOrigin: '0 0',
+                  }}
                 >
                   {isLegal && (
                     <circle
@@ -1138,12 +1177,12 @@ export function LudoBoard({
           ))}
         </svg>
 
-        {/* TRUE 3D CERAMIC DIE EMBEDDED DIRECTLY IN THE CENTER ARENA */}
+        {/* Bulletproof Retina Canvas 3D Ceramic Die in center arena */}
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center rounded-full z-20"
           style={{
-            width: `${arenaDiameterPct}%`,
-            height: `${arenaDiameterPct}%`,
+            width: `${arenaPx}px`,
+            height: `${arenaPx}px`,
           }}
         >
           <Dice3D
@@ -1152,8 +1191,8 @@ export function LudoBoard({
             accentColor={activeColor.primary}
             canRoll={isMyTurnToRoll}
             onRoll={onRollDice}
-            cubeSizeCss={`${cubeCqw}cqw`}
-            halfSizeCss={`${(cubeCqw / 2).toFixed(3)}cqw`}
+            arenaPx={arenaPx}
+            cubePx={cubePx}
             statusLabel={diceLabel}
           />
         </div>

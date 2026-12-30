@@ -67,12 +67,12 @@ export function GameView({
   const lastRollSeqRef = useRef<number>(board.rollSeq);
   const lastSeenChatCountRef = useRef<number>(chatMessages.length);
 
-  // Sync top pill "Rolling…" cleanly to the exact 820ms rAF 3D physics die throw!
+  // Sync top pill "Rolling…" cleanly to the exact 760ms canvas 3D physics die throw!
   useEffect(() => {
     if (board.rollSeq === 0 || board.rollSeq === lastRollSeqRef.current) return;
     lastRollSeqRef.current = board.rollSeq;
     setDieSpinning(true);
-    const done = window.setTimeout(() => setDieSpinning(false), 820);
+    const done = window.setTimeout(() => setDieSpinning(false), 760);
     return () => window.clearTimeout(done);
   }, [board.rollSeq]);
 

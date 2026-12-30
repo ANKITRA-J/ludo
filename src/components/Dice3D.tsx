@@ -7,75 +7,255 @@ interface Dice3DProps {
   accentColor: string;
   canRoll: boolean;
   onRoll: () => void;
-  cubeSizeCss: string;
-  halfSizeCss: string;
+  /** Exact pixel arena size (no flaky cqw / preserve-3d across Firefox/Safari!) */
+  arenaPx: number;
+  /** Exact pixel cube edge size */
+  cubePx: number;
   statusLabel?: string;
 }
 
+type Vec3 = [number, number, number];
+
+// Exact 3D Euler target angles bringing each face normal straight toward viewer (+Z)
 const FACE_ROTATIONS: Record<number, [number, number]> = {
   1: [0, 0],
-  2: [-90, 0],
-  3: [0, -90],
-  4: [0, 90],
-  5: [90, 0],
-  6: [0, 180],
+  2: [-Math.PI / 2, 0],
+  3: [0, -Math.PI / 2],
+  4: [0, Math.PI / 2],
+  5: [Math.PI / 2, 0],
+  6: [0, Math.PI],
 };
 
+// Local 2D pip coordinates in [-1, 1] x [-1, 1]
 const PIP_MAP: Record<number, Array<[number, number]>> = {
-  1: [[50, 50]],
-  2: [[26, 26], [74, 74]],
-  3: [[25, 25], [50, 50], [75, 75]],
-  4: [[26, 26], [74, 26], [26, 74], [74, 74]],
-  5: [[26, 26], [74, 26], [50, 50], [26, 74], [74, 74]],
-  6: [[26, 22], [74, 22], [26, 50], [74, 50], [26, 78], [74, 78]],
+  1: [[0, 0]],
+  2: [[-0.5, -0.5], [0.5, 0.5]],
+  3: [[-0.52, -0.52], [0, 0], [0.52, 0.52]],
+  4: [[-0.48, -0.48], [0.48, -0.48], [-0.48, 0.48], [0.48, 0.48]],
+  5: [[-0.5, -0.5], [0.5, -0.5], [0, 0], [-0.5, 0.5], [0.5, 0.5]],
+  6: [[-0.48, -0.56], [0.48, -0.56], [-0.48, 0], [0.48, 0], [-0.48, 0.56], [0.48, 0.56]],
 };
 
-function DiceFaceSvg({ face }: { face: number }) {
-  const pips = PIP_MAP[face];
-  const isOne = face === 1;
-  const pipColor = isOne ? '#DC2626' : '#141518';
-  const r = isOne ? 13.5 : 9.6;
-
-  return (
-    <svg viewBox="0 0 100 100" className="w-full h-full p-[9%]">
-      {pips.map(([cx, cy], idx) => (
-        <g key={idx}>
-          {/* Lower inner rim highlight showing carved dimple */}
-          <circle cx={cx} cy={cy + 2.2} r={r + 0.5} fill="rgba(255,255,255,0.86)" />
-          <circle cx={cx} cy={cy} r={r} fill={pipColor} />
-          {/* Inner glossy concavity */}
-          <circle cx={cx} cy={cy - 1.2} r={r * 0.68} fill="rgba(0,0,0,0.16)" />
-          <circle cx={cx - r * 0.25} cy={cy - r * 0.28} r={r * 0.24} fill="rgba(255,255,255,0.34)" />
-        </g>
-      ))}
-    </svg>
-  );
+interface FaceDef {
+  value: number;
+  normal: Vec3;
+  right: Vec3;
+  up: Vec3;
 }
 
-// Compute physical multi-bounce gravity height curve on t ∈ [0, 1]
-function bounceHeight(t: number): { h: number; bounceIdx: number } {
-  // 3 natural damped arcs: [0..0.46] high throw, [0.46..0.72] hop 1, [0.72..0.90] hop 2, [0.90..1] micro settle
-  if (t < 0.46) {
-    const u = t / 0.46;
-    return { h: 4 * u * (1 - u) * 1.0, bounceIdx: 0 };
+const CUBE_FACES: FaceDef[] = [
+  { value: 1, normal: [0, 0, 1], right: [1, 0, 0], up: [0, 1, 0] },
+  { value: 6, normal: [0, 0, -1], right: [-1, 0, 0], up: [0, 1, 0] },
+  { value: 3, normal: [1, 0, 0], right: [0, 0, -1], up: [0, 1, 0] },
+  { value: 4, normal: [-1, 0, 0], right: [0, 0, 1], up: [0, 1, 0] },
+  { value: 2, normal: [0, -1, 0], right: [1, 0, 0], up: [0, 0, 1] },
+  { value: 5, normal: [0, 1, 0], right: [1, 0, 0], up: [0, 0, -1] },
+];
+
+function rotateVec(v: Vec3, rx: number, ry: number, rz: number): Vec3 {
+  // Rx
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const y1 = v[1] * cx - v[2] * sx;
+  const z1 = v[1] * sx + v[2] * cx;
+  const x1 = v[0];
+  // Ry
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const x2 = x1 * cy + z1 * sy;
+  const z2 = -x1 * sy + z1 * cy;
+  const y2 = y1;
+  // Rz
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+  return [x2 * cz - y2 * sz, x2 * sz + y2 * cz, z2];
+}
+
+function bounceHeight(t: number): number {
+  if (t < 0.45) {
+    const u = t / 0.45;
+    return 4 * u * (1 - u) * 1.0;
   }
-  if (t < 0.72) {
-    const u = (t - 0.46) / 0.26;
-    return { h: 4 * u * (1 - u) * 0.42, bounceIdx: 1 };
+  if (t < 0.71) {
+    const u = (t - 0.45) / 0.26;
+    return 4 * u * (1 - u) * 0.42;
   }
-  if (t < 0.90) {
-    const u = (t - 0.72) / 0.18;
-    return { h: 4 * u * (1 - u) * 0.16, bounceIdx: 2 };
+  if (t < 0.89) {
+    const u = (t - 0.71) / 0.18;
+    return 4 * u * (1 - u) * 0.16;
   }
-  const u = (t - 0.90) / 0.10;
-  return { h: 4 * u * (1 - u) * 0.04, bounceIdx: 3 };
+  const u = (t - 0.89) / 0.11;
+  return 4 * u * (1 - u) * 0.04;
+}
+
+function drawRoundedQuad(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<[number, number]>,
+  cornerFrac = 0.2,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const prev = pts[(i + 3) % 4];
+    const curr = pts[i];
+    const next = pts[(i + 1) % 4];
+    const p1x = curr[0] + (prev[0] - curr[0]) * cornerFrac;
+    const p1y = curr[1] + (prev[1] - curr[1]) * cornerFrac;
+    const p2x = curr[0] + (next[0] - curr[0]) * cornerFrac;
+    const p2y = curr[1] + (next[1] - curr[1]) * cornerFrac;
+    if (i === 0) ctx.moveTo(p1x, p1y);
+    else ctx.lineTo(p1x, p1y);
+    ctx.quadraticCurveTo(curr[0], curr[1], p2x, p2y);
+  }
+  ctx.closePath();
+}
+
+function renderDieFrame(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  cubeSize: number,
+  rx: number,
+  ry: number,
+  rz: number,
+  heightH: number,
+  lateralX: number,
+  verticalOffset: number,
+): void {
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size / 2;
+  const cy = size / 2 + verticalOffset;
+  const half = cubeSize * 0.5;
+  const fov = cubeSize * 4.4;
+  const liftPx = heightH * (cubeSize * 0.62);
+  const scaleGrow = 1 + heightH * 0.24;
+
+  // 1. Dynamic soft contact shadow grounded inside the obsidian arena well
+  ctx.save();
+  const shX = cx + lateralX * 0.85;
+  const shY = cy + half * 0.92;
+  const shRx = half * (1.06 + heightH * 0.34);
+  const shRy = half * (0.34 + heightH * 0.1);
+  const shGrad = ctx.createRadialGradient(shX, shY, 1, shX, shY, shRx);
+  const shAlpha = Math.max(0.18, 0.58 - heightH * 0.32);
+  shGrad.addColorStop(0, `rgba(0,0,0,${shAlpha.toFixed(3)})`);
+  shGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.translate(shX, shY);
+  ctx.scale(1, shRy / Math.max(1, shRx));
+  ctx.beginPath();
+  ctx.arc(0, 0, shRx, 0, Math.PI * 2);
+  ctx.fillStyle = shGrad;
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Transform & depth-sort visible faces (painter's algorithm — ZERO browser preserve-3d bugs!)
+  const projCenterX = cx + lateralX;
+  const projCenterY = cy - liftPx;
+  const lightDir: Vec3 = [0.28, -0.52, 0.81]; // soft overhead studio lamp
+
+  const visible = CUBE_FACES.map((f) => {
+    const n = rotateVec(f.normal, rx, ry, rz);
+    const r = rotateVec(f.right, rx, ry, rz);
+    const u = rotateVec(f.up, rx, ry, rz);
+    return { f, n, r, u };
+  })
+    .filter((item) => item.n[2] > -0.02)
+    .sort((a, b) => a.n[2] - b.n[2]);
+
+  const project = (p: Vec3): [number, number] => {
+    const s = (fov / (fov - p[2])) * scaleGrow;
+    return [projCenterX + p[0] * s, projCenterY + p[1] * s];
+  };
+
+  for (const { f, n, r, u } of visible) {
+    const fc: Vec3 = [n[0] * half, n[1] * half, n[2] * half];
+    const cornerSigns: Array<[number, number]> = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    const quad = cornerSigns.map(([sx, sy]) =>
+      project([
+        fc[0] + r[0] * half * sx + u[0] * half * sy,
+        fc[1] + r[1] * half * sx + u[1] * half * sy,
+        fc[2] + r[2] * half * sx + u[2] * half * sy,
+      ]),
+    );
+
+    // Subtle solid ceramic shading driven by true 3D normal dot lightDir
+    const dot = Math.max(0, Math.min(1, n[0] * lightDir[0] + n[1] * lightDir[1] + n[2] * lightDir[2]));
+    const lum = Math.round(212 + dot * 43); // 212..255 warm ivory ceramic
+    const warmR = Math.min(255, lum);
+    const warmG = Math.max(0, lum - 3);
+    const warmB = Math.max(0, lum - 10);
+
+    // Draw slightly inflated dark ceramic bevel backing so adjacent faces seal cleanly with rounded look
+    ctx.save();
+    drawRoundedQuad(ctx, quad, 0.22);
+    ctx.fillStyle = `rgb(${warmR}, ${warmG}, ${warmB})`;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, cubeSize * 0.045);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = `rgba(${Math.round(lum * 0.72)}, ${Math.round(lum * 0.68)}, ${Math.round(lum * 0.6)}, 0.58)`;
+    ctx.stroke();
+
+    // Inner specular sheen across face
+    const innerHighlight = ctx.createLinearGradient(quad[0][0], quad[0][1], quad[2][0], quad[2][1]);
+    innerHighlight.addColorStop(0, `rgba(255,255,255,${(0.28 + dot * 0.2).toFixed(2)})`);
+    innerHighlight.addColorStop(0.55, 'rgba(255,255,255,0)');
+    innerHighlight.addColorStop(1, 'rgba(110,92,66,0.14)');
+    ctx.fillStyle = innerHighlight;
+    ctx.fill();
+
+    // 3. Draw true 3D-projected recessed glossy pips on this face
+    const pips = PIP_MAP[f.value];
+    const isOne = f.value === 1;
+    const pipRadiusBase = cubeSize * (isOne ? 0.125 : 0.09);
+    for (const [px, py] of pips) {
+      const worldP: Vec3 = [
+        fc[0] + r[0] * half * px + u[0] * half * py,
+        fc[1] + r[1] * half * px + u[1] * half * py,
+        fc[2] + r[2] * half * px + u[2] * half * py,
+      ];
+      const [sx, sy] = project(worldP);
+      const depthScale = (fov / (fov - worldP[2])) * scaleGrow;
+      const pr = pipRadiusBase * depthScale;
+
+      // Project tangent axes so pips foreshorten into crisp ellipses as the cube rotates!
+      const [rxPt, ryPt] = project([
+        worldP[0] + r[0] * 10,
+        worldP[1] + r[1] * 10,
+        worldP[2] + r[2] * 10,
+      ]);
+      const [uxPt, uyPt] = project([
+        worldP[0] + u[0] * 10,
+        worldP[1] + u[1] * 10,
+        worldP[2] + u[2] * 10,
+      ]);
+      const ax = (rxPt - sx) / 10;
+      const ay = (ryPt - sy) / 10;
+      const bx = (uxPt - sx) / 10;
+      const by = (uyPt - sy) / 10;
+
+      ctx.save();
+      ctx.transform(ax, ay, bx, by, sx, sy);
+      ctx.beginPath();
+      ctx.arc(0, 0, pr / Math.max(0.4, depthScale), 0, Math.PI * 2);
+      ctx.fillStyle = isOne ? '#DC2626' : '#18191d';
+      ctx.fill();
+      // Subtle specular glint inside pip
+      ctx.beginPath();
+      ctx.arc(-pr * 0.24, -pr * 0.24, pr * 0.24, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.34)';
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
 }
 
 /**
- * Physics-Driven rAF 6-Faced 3D Ceramic Die
- * - Outer static perspective container avoids CSS preserve-3d flattening bugs across Safari/Chrome!
- * - True gravity multi-bounce trajectory + dynamic contact shadow + randomized spin axis & direction
- * - Fires wood-clack bounce SFX at exact physical touchdowns
+ * Bulletproof Retina Canvas 3D Ceramic Die
+ * - Uses pure 3D rotation matrices + painter's algorithm (100% immune to Firefox/Safari preserve-3d disappearance!)
+ * - Crisp at 2x/3x Retina DPR, silky 60/120fps physics multi-bounce trajectory + dynamic shadow
+ * - Fires wood-clack bounce SFX synced to exact physical touchdowns
  */
 export function Dice3D({
   value,
@@ -83,10 +263,11 @@ export function Dice3D({
   accentColor,
   canRoll,
   onRoll,
-  cubeSizeCss,
-  halfSizeCss,
+  arenaPx,
+  cubePx,
   statusLabel,
 }: Dice3DProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [throwing, setThrowing] = useState(false);
   const lastFaceRef = useRef<number>(value ?? 6);
   if (value !== null) {
@@ -94,9 +275,6 @@ export function Dice3D({
   }
   const face = lastFaceRef.current;
 
-  const throwWrapRef = useRef<HTMLDivElement | null>(null);
-  const cubeRef = useRef<HTMLDivElement | null>(null);
-  const shadowRef = useRef<HTMLDivElement | null>(null);
   const curRotRef = useRef<[number, number, number]>([
     FACE_ROTATIONS[face][0],
     FACE_ROTATIONS[face][1],
@@ -105,99 +283,86 @@ export function Dice3D({
   const lastSeqRef = useRef(rollSeq);
   const rafRef = useRef<number | null>(null);
 
-  // Sync resting face transform when idle
-  useEffect(() => {
-    if (throwing || !cubeRef.current || !throwWrapRef.current || !shadowRef.current) return;
-    const [rx, ry] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
-    curRotRef.current = [rx, ry, 0];
-    const liftY = statusLabel ? '-6%' : '0%';
-    throwWrapRef.current.style.transform = `translate3d(0, ${liftY}, 0) scale(1)`;
-    cubeRef.current.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(0deg)`;
-    shadowRef.current.style.transform = `translate3d(0, calc(${cubeSizeCss} * 0.36), 0) scale(1)`;
-    shadowRef.current.style.opacity = '0.58';
-    shadowRef.current.style.filter = 'blur(3.5px)';
-  }, [face, throwing, statusLabel, cubeSizeCss]);
+  const canvasSize = Math.max(64, Math.round(arenaPx));
+  const vertOffset = statusLabel ? -cubePx * 0.08 : 0;
 
-  // Launch silky 60/120fps rAF 3D physics roll whenever rollSeq increments
+  // Draw resting frame cleanly whenever idle or resized
+  useEffect(() => {
+    if (throwing) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    canvas.width = Math.round(canvasSize * dpr);
+    canvas.height = Math.round(canvasSize * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const [tx, ty] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
+    curRotRef.current = [tx, ty, 0];
+    renderDieFrame(ctx, canvasSize, cubePx, tx, ty, 0, 0, 0, vertOffset);
+  }, [face, throwing, canvasSize, cubePx, vertOffset]);
+
+  // Physics-driven rAF 3D roll animation
   useEffect(() => {
     if (rollSeq === 0 || rollSeq === lastSeqRef.current) return;
     lastSeqRef.current = rollSeq;
 
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-
     setThrowing(true);
     sfx.playDiceRattle();
 
+    const canvas = canvasRef.current;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (canvas) {
+      canvas.width = Math.round(canvasSize * dpr);
+      canvas.height = Math.round(canvasSize * dpr);
+    }
+
     const startTime = performance.now();
-    const duration = 820;
+    const duration = 760;
 
     const [sx, sy, sz] = curRotRef.current;
     const [tx, ty] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
-
-    // Randomize spin direction & multi-revolution count per roll so every throw feels organic!
     const dirX = Math.random() > 0.5 ? 1 : -1;
     const dirY = Math.random() > 0.5 ? 1 : -1;
     const dirZ = Math.random() > 0.5 ? 1 : -1;
-    const revsX = (2 + Math.floor(Math.random() * 2)) * 360 * dirX;
-    const revsY = (2 + Math.floor(Math.random() * 2)) * 360 * dirY;
-    const revsZ = (1 + Math.floor(Math.random() * 2)) * 360 * dirZ;
-    const driftX = (Math.random() - 0.5) * 20;
-    const peakLiftPx = 30;
+    const goalX = tx + (2 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirX;
+    const goalY = ty + (2 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirY;
+    const goalZ = (1 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirZ;
+    const driftX = (Math.random() - 0.5) * (cubePx * 0.4);
 
-    const goalX = tx + revsX;
-    const goalY = ty + revsY;
-    const goalZ = revsZ;
-
-    let playedB1 = false;
-    let playedB2 = false;
-    let playedB3 = false;
+    let b1 = false;
+    let b2 = false;
+    let b3 = false;
 
     const step = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / duration);
-
-      // Physical gravity bounce height
-      const { h } = bounceHeight(t);
-      const liftY = -h * peakLiftPx;
+      const t = Math.min(1, (now - startTime) / duration);
+      const h = bounceHeight(t);
       const lateralX = Math.sin(t * Math.PI) * (1 - t) * driftX;
-      // Scale expands as cube flies closer to overhead camera!
-      const scale = 1 + h * 0.3;
 
-      // Play wood clack bounces synced to the exact millisecond h hits 0
-      if (!playedB1 && t >= 0.455) {
-        playedB1 = true;
+      if (!b1 && t >= 0.445) {
+        b1 = true;
         sfx.playDiceBounce(1.0);
-      } else if (!playedB2 && t >= 0.715) {
-        playedB2 = true;
+      } else if (!b2 && t >= 0.705) {
+        b2 = true;
         sfx.playDiceBounce(0.56);
-      } else if (!playedB3 && t >= 0.895) {
-        playedB3 = true;
+      } else if (!b3 && t >= 0.885) {
+        b3 = true;
         sfx.playDiceBounce(0.28);
       }
 
-      // Smooth damped rotation easing (fast energetic spin settling softly onto winning face)
       const inv = 1 - t;
-      const spinEase = 1 - Math.pow(inv, 3.6);
-      // Subtle micro-overshoot settle wobble right at the end
-      const wobble = t > 0.78 ? Math.sin(((t - 0.78) / 0.22) * Math.PI * 2) * (1 - t) * 14 : 0;
+      const ease = 1 - Math.pow(inv, 3.6);
+      const wobble = t > 0.78 ? Math.sin(((t - 0.78) / 0.22) * Math.PI * 2) * (1 - t) * 0.22 : 0;
 
-      const rx = sx + (goalX - sx) * spinEase + wobble * dirX;
-      const ry = sy + (goalY - sy) * spinEase - wobble * 0.6 * dirY;
-      const rz = sz + (goalZ - sz) * spinEase + wobble * 0.4;
+      const rx = sx + (goalX - sx) * ease + wobble * dirX;
+      const ry = sy + (goalY - sy) * ease - wobble * 0.6 * dirY;
+      const rz = sz + (goalZ - sz) * ease + wobble * 0.35;
 
-      if (throwWrapRef.current) {
-        throwWrapRef.current.style.transform = `translate3d(${lateralX.toFixed(2)}px, ${liftY.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
-      }
-      if (cubeRef.current) {
-        cubeRef.current.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`;
-      }
-      if (shadowRef.current) {
-        const sScale = 1 + h * 0.42;
-        const sOpacity = Math.max(0.18, 0.58 - h * 0.38);
-        const sBlur = 3 + h * 7;
-        shadowRef.current.style.transform = `translate3d(${(lateralX * 0.85).toFixed(2)}px, calc(${cubeSizeCss} * 0.36), 0) scale(${sScale.toFixed(3)})`;
-        shadowRef.current.style.opacity = sOpacity.toFixed(3);
-        shadowRef.current.style.filter = `blur(${sBlur.toFixed(1)}px)`;
+      const ctx = canvasRef.current?.getContext('2d');
+      if (ctx) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderDieFrame(ctx, canvasSize, cubePx, rx, ry, rz, h, lateralX, vertOffset);
       }
 
       if (t < 1) {
@@ -216,9 +381,7 @@ export function Dice3D({
         rafRef.current = null;
       }
     };
-  }, [rollSeq, face, cubeSizeCss]);
-
-  const [initRx, initRy] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
+  }, [rollSeq, face, canvasSize, cubePx, vertOffset]);
 
   return (
     <button
@@ -228,60 +391,18 @@ export function Dice3D({
       }}
       disabled={!canRoll}
       aria-label={canRoll ? 'Roll dice' : `Dice shows ${value ?? face}`}
-      className={`group relative w-full h-full flex flex-col items-center justify-center rounded-full focus:outline-none select-none ${
+      className={`group relative w-full h-full flex items-center justify-center rounded-full focus:outline-none select-none ${
         canRoll ? 'cursor-pointer' : 'cursor-default'
       }`}
     >
-      {/* Dynamic soft contact shadow grounded inside the obsidian arena well */}
-      <div
-        ref={shadowRef}
-        className="absolute rounded-full bg-black pointer-events-none"
-        style={{
-          width: `calc(${cubeSizeCss} * 1.06)`,
-          height: `calc(${cubeSizeCss} * 0.44)`,
-          transform: `translate3d(0, calc(${cubeSizeCss} * 0.36), 0) scale(1)`,
-          opacity: 0.58,
-          filter: 'blur(3.5px)',
-          willChange: 'transform, opacity',
-        }}
+      <canvas
+        ref={canvasRef}
+        className={`block transition-transform duration-150 ${
+          canRoll && !throwing ? 'group-hover:scale-[1.08] group-active:scale-95' : ''
+        }`}
+        style={{ width: `${canvasSize}px`, height: `${canvasSize}px` }}
       />
 
-      {/* Static outer perspective frame (prevents Chrome/Safari 3D flattening!) */}
-      <div className="dice-scene flex items-center justify-center">
-        <div
-          ref={throwWrapRef}
-          className={`flex items-center justify-center transition-transform duration-150 ${
-            canRoll && !throwing ? 'group-hover:scale-[1.09] group-active:scale-95' : ''
-          }`}
-          style={{
-            willChange: 'transform',
-            transform: statusLabel ? 'translate3d(0, -6%, 0) scale(1)' : 'translate3d(0, 0, 0) scale(1)',
-          }}
-        >
-          <div
-            ref={cubeRef}
-            className="dice-cube-live"
-            style={
-              {
-                width: cubeSizeCss,
-                height: cubeSizeCss,
-                '--d': halfSizeCss,
-                transform: `rotateX(${initRx}deg) rotateY(${initRy}deg) rotateZ(0deg)`,
-              } as React.CSSProperties
-            }
-          >
-            <div className="dice-core" />
-            <div className="dice-face dice-face-1"><DiceFaceSvg face={1} /></div>
-            <div className="dice-face dice-face-2"><DiceFaceSvg face={2} /></div>
-            <div className="dice-face dice-face-3"><DiceFaceSvg face={3} /></div>
-            <div className="dice-face dice-face-4"><DiceFaceSvg face={4} /></div>
-            <div className="dice-face dice-face-5"><DiceFaceSvg face={5} /></div>
-            <div className="dice-face dice-face-6"><DiceFaceSvg face={6} /></div>
-          </div>
-        </div>
-      </div>
-
-      {/* Tiny crisp turn cue tucked neatly below the die along the arena lower rim */}
       {statusLabel && (
         <span
           className="absolute -bottom-[6%] px-2 py-[2px] rounded-full text-[9px] sm:text-[10px] font-bold tracking-[0.07em] uppercase leading-none whitespace-nowrap pointer-events-none border border-white/15"
