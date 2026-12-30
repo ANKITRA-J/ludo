@@ -1,0 +1,182 @@
+export type SeatCapacity = 2 | 4 | 6 | 8;
+export type BoardCount = 1 | 2 | 3 | 4;
+export type TokenCount = 2 | 4;
+export type TurnTimerSeconds = 15 | 20 | 30;
+export type RoomPhase = 'lobby' | 'playing' | 'finished';
+export type TurnPhase = 'await_roll' | 'await_move' | 'finished';
+
+export interface PlayerProfile {
+  clientId: string;
+  name: string;
+  emoji: string;
+}
+
+export interface RoomConfig {
+  boardCount: BoardCount;
+  seatsPerBoard: SeatCapacity;
+  tokensPerPlayer: TokenCount;
+  turnTimerSec: TurnTimerSeconds;
+  allowThreeSixesPenalty: boolean;
+}
+
+export interface BoardSeat {
+  seatIndex: number; // 0..seatsPerBoard-1
+  colorIndex: number; // maps into PLAYER_COLORS (evenly spaced on 2P!)
+  clientId: string;
+  name: string;
+  emoji: string;
+  /** Progress for each token: -1 = yard, 0..(totalTrack-2) = main track, (totalTrack-1)..(winProgress-1) = home lane, winProgress = finished */
+  tokens: number[];
+  /** Number of missed tries (timer expired without acting). Kick unlocks strictly when >= 2. */
+  missedTurns: number;
+  /** Total turns taken manually or missed */
+  totalMissed: number;
+  /** Whether player has taken at least one manual action in their current absence check */
+  status: 'active' | 'finished' | 'kicked' | 'left';
+  finishRank: number | null;
+  captures: number;
+  sixesRolled: number;
+  joinedAt: number;
+  connected: boolean;
+  disconnectedAtMs?: number | null;
+}
+
+export interface DiceRollRecord {
+  boardId: number;
+  rollSeq: number;
+  seatIndex: number;
+  rollerName: string;
+  value: number;
+  commitHash: string;
+  hostSeed: string;
+  clientNonce: string;
+  timestamp: number;
+}
+
+export interface LastMoveInfo {
+  moveSeq: number;
+  seatIndex: number;
+  tokenIndex: number;
+  fromProgress: number;
+  toProgress: number;
+  diceValue: number;
+  autoPlayed: boolean;
+  reason?: 'only_move' | 'identical_position';
+  captured: Array<{ seatIndex: number; tokenIndex: number; fromProgress: number }>;
+  reachedHome: boolean;
+  bonusTurn: boolean;
+  timestamp: number;
+}
+
+export interface BoardEvent {
+  id: number;
+  text: string;
+  tone: 'info' | 'good' | 'danger' | 'warn' | 'gold';
+  seatIndex?: number;
+  timestamp: number;
+}
+
+export interface BoardState {
+  boardId: number; // 0..boardCount-1
+  label: string;
+  seatsPerBoard: SeatCapacity;
+  tokensPerPlayer: TokenCount;
+  status: 'waiting' | 'playing' | 'finished';
+  seats: Array<BoardSeat | null>;
+  turnSeatIndex: number;
+  turnPhase: TurnPhase;
+  diceValue: number | null;
+  rollSeq: number;
+  moveSeq: number;
+  consecutiveSixes: number;
+  /** When the current turn expires (host epoch ms) */
+  turnDeadlineMs: number;
+  /** Commit hash for the NEXT roll on this board (provably fair) */
+  nextCommitHash: string;
+  /** Previous roll reveal history (kept capped at last 40 rolls for fast sync) */
+  fairnessLog: DiceRollRecord[];
+  lastMove: LastMoveInfo | null;
+  finishOrder: number[]; // seatIndices in order
+  events: BoardEvent[];
+  nextEventId: number;
+  /** Valid token indices the active seat can legally move right now */
+  legalMoves: number[];
+  /** Whether a single distinct playable position triggered an imminent auto-play */
+  autoPlayPendingAtMs: number | null;
+  autoPlayTokenIndex: number | null;
+  autoPlayReason: 'only_move' | 'identical_position' | null;
+  /** Pending no-move auto-pass timestamp */
+  noMovePassAtMs: number | null;
+  winnerSeatIndex: number | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface SpectatorEntry {
+  clientId: string;
+  name: string;
+  emoji: string;
+  joinedAt: number;
+  connected: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  kind: 'chat' | 'system';
+  senderClientId?: string;
+  senderName: string;
+  senderEmoji: string;
+  colorIndex?: number;
+  text: string;
+  timestamp: number;
+}
+
+export interface RoomState {
+  roomCode: string;
+  version: number;
+  hostClientId: string;
+  phase: RoomPhase;
+  config: RoomConfig;
+  boards: BoardState[];
+  spectators: SpectatorEntry[];
+  chat: ChatMessage[];
+  createdAt: number;
+  serverNowMs: number;
+  matchNumber: number;
+}
+
+export interface ReactionMessage {
+  id: string;
+  boardId: number;
+  emoji: string;
+  senderName: string;
+  senderEmoji: string;
+  xSeed: number;
+  timestamp: number;
+}
+
+// Client -> Host intents
+export type ClientAction =
+  | { type: 'HELLO'; profile: PlayerProfile; wantsSpectate?: boolean; preferBoardId?: number; preferSeatIndex?: number }
+  | { type: 'CLAIM_SEAT'; profile: PlayerProfile; boardId: number; seatIndex: number }
+  | { type: 'BECOME_SPECTATOR'; clientId: string }
+  | { type: 'UPDATE_CONFIG'; clientId: string; config: Partial<RoomConfig> }
+  | { type: 'START_MATCH'; clientId: string }
+  | { type: 'ROLL_DICE'; clientId: string; boardId: number; clientNonce: string }
+  | { type: 'MOVE_TOKEN'; clientId: string; boardId: number; tokenIndex: number }
+  | { type: 'KICK_PLAYER'; clientId: string; boardId: number; targetSeatIndex: number }
+  | { type: 'REMATCH'; clientId: string }
+  | { type: 'REACTION'; reaction: ReactionMessage }
+  | { type: 'CHAT'; message: ChatMessage }
+  | { type: 'LEAVE_ROOM'; clientId: string; voluntary: boolean };
+
+// Host <-> Peer envelopes
+export type NetMessage =
+  | { kind: 'STATE'; state: RoomState }
+  | { kind: 'ACTION'; action: ClientAction }
+  | { kind: 'REACTION'; reaction: ReactionMessage }
+  | { kind: 'CHAT'; message: ChatMessage }
+  | { kind: 'HOST_HANDOFF'; state: RoomState; nextHostClientId: string }
+  | { kind: 'PING'; clientId: string; t: number }
+  | { kind: 'PONG'; t: number; serverNowMs: number }
+  | { kind: 'REJECT'; targetClientId: string; message: string };
