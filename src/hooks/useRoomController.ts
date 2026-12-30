@@ -758,21 +758,32 @@ export function useRoomController() {
       const transport = new RoomTransport(code, clientIdRef.current, {
         onStatusChange: (status) => setConnectionState(status),
         onPeerJoin: (peerId) => {
-          // Host immediately sends current state to any new peer
+          // Host sends current state immediately AND replays once at +280ms so late-opening DataChannels never miss it!
           if (isHostRef.current && roomStateRef.current) {
             transport.sendToPeer({ kind: 'STATE', state: roomStateRef.current }, peerId);
+            window.setTimeout(() => {
+              if (isHostRef.current && roomStateRef.current) {
+                transport.sendToPeer(
+                  { kind: 'STATE', state: { ...roomStateRef.current, serverNowMs: Date.now() } },
+                  peerId,
+                );
+              }
+            }, 280);
           } else {
-            transport.sendToPeer(
-              {
-                kind: 'ACTION',
-                action: {
-                  type: 'HELLO',
-                  profile: profileRef.current,
-                  wantsSpectate: opts?.wantsSpectate,
+            const sendHello = () =>
+              transport.sendToPeer(
+                {
+                  kind: 'ACTION',
+                  action: {
+                    type: 'HELLO',
+                    profile: profileRef.current,
+                    wantsSpectate: opts?.wantsSpectate,
+                  },
                 },
-              },
-              peerId,
-            );
+                peerId,
+              );
+            sendHello();
+            window.setTimeout(sendHello, 280);
           }
         },
         onPeerLeave: (peerId) => {
@@ -934,17 +945,20 @@ export function useRoomController() {
       setRoomState(null);
 
       connectToRoom(code, false, { wantsSpectate });
-      // Send initial hello broadcast once transport starts
-      window.setTimeout(() => {
-        transportRef.current?.broadcast({
-          kind: 'ACTION',
-          action: {
-            type: 'HELLO',
-            profile: { clientId: clientIdRef.current, name: prof.name.trim(), emoji: prof.emoji },
-            wantsSpectate,
-          },
-        });
-      }, 250);
+      // Fast burst HELLO handshake so joining takes ~0.5–1.5s instead of waiting 1s+!
+      const helloPayload: NetMessage = {
+        kind: 'ACTION',
+        action: {
+          type: 'HELLO',
+          profile: { clientId: clientIdRef.current, name: prof.name.trim(), emoji: prof.emoji },
+          wantsSpectate,
+        },
+      };
+      for (const delay of [60, 260, 620]) {
+        window.setTimeout(() => {
+          if (!roomStateRef.current) transportRef.current?.broadcast(helloPayload);
+        }, delay);
+      }
     },
     [connectToRoom, pushToast, updateProfile],
   );
@@ -1078,7 +1092,7 @@ export function useRoomController() {
         setWaitingForHost(false);
         return;
       }
-      if (Date.now() - started > 10000) {
+      if (Date.now() - started > 9000) {
         setJoinTimedOut(true);
       }
       transportRef.current?.broadcast({
@@ -1088,7 +1102,7 @@ export function useRoomController() {
           profile: profileRef.current,
         },
       });
-    }, 1000);
+    }, 650);
     return () => window.clearInterval(interval);
   }, [waitingForHost]);
 

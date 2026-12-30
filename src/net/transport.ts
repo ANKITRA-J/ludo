@@ -4,9 +4,9 @@ import type { NetMessage } from '../types/game';
 const APP_ID = 'loduking-p2p-v1';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
 export interface TransportCallbacks {
@@ -69,10 +69,13 @@ export class RoomTransport {
       const room = joinRoom(
         {
           appId: APP_ID,
-          rtcConfig: { iceServers: DEFAULT_ICE_SERVERS },
+          rtcConfig: {
+            iceServers: DEFAULT_ICE_SERVERS,
+            iceCandidatePoolSize: 4,
+          },
           use: [scale({ maxDirectPeers: 8 })],
           relayConfig: {
-            redundancy: 3,
+            redundancy: 4,
           },
         },
         `room-${this.roomCode}`,

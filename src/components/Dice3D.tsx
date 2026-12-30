@@ -26,7 +26,6 @@ const FACE_ROTATIONS: Record<number, [number, number]> = {
   6: [0, Math.PI],
 };
 
-// Local 2D pip coordinates in [-1, 1] x [-1, 1]
 const PIP_MAP: Record<number, Array<[number, number]>> = {
   1: [[0, 0]],
   2: [[-0.5, -0.5], [0.5, 0.5]],
@@ -53,17 +52,14 @@ const CUBE_FACES: FaceDef[] = [
 ];
 
 function rotateVec(v: Vec3, rx: number, ry: number, rz: number): Vec3 {
-  // Rx
   const cx = Math.cos(rx), sx = Math.sin(rx);
   const y1 = v[1] * cx - v[2] * sx;
   const z1 = v[1] * sx + v[2] * cx;
   const x1 = v[0];
-  // Ry
   const cy = Math.cos(ry), sy = Math.sin(ry);
   const x2 = x1 * cy + z1 * sy;
   const z2 = -x1 * sy + z1 * cy;
   const y2 = y1;
-  // Rz
   const cz = Math.cos(rz), sz = Math.sin(rz);
   return [x2 * cz - y2 * sz, x2 * sz + y2 * cz, z2];
 }
@@ -106,6 +102,21 @@ function drawRoundedQuad(
   ctx.closePath();
 }
 
+function ensureCanvasBacking(canvas: HTMLCanvasElement, cssSize: number): { ctx: CanvasRenderingContext2D | null; dpr: number } {
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const targetPx = Math.max(1, Math.round(cssSize * dpr));
+  // Only reallocate backing store when dimensions actually change (prevents wiping mid-frame!)
+  if (canvas.width !== targetPx || canvas.height !== targetPx) {
+    canvas.width = targetPx;
+    canvas.height = targetPx;
+  }
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  return { ctx, dpr };
+}
+
 function renderDieFrame(
   ctx: CanvasRenderingContext2D,
   size: number,
@@ -126,7 +137,7 @@ function renderDieFrame(
   const liftPx = heightH * (cubeSize * 0.62);
   const scaleGrow = 1 + heightH * 0.24;
 
-  // 1. Dynamic soft contact shadow grounded inside the obsidian arena well
+  // Dynamic soft contact shadow grounded inside the obsidian arena well
   ctx.save();
   const shX = cx + lateralX * 0.85;
   const shY = cy + half * 0.92;
@@ -144,10 +155,9 @@ function renderDieFrame(
   ctx.fill();
   ctx.restore();
 
-  // 2. Transform & depth-sort visible faces (painter's algorithm — ZERO browser preserve-3d bugs!)
   const projCenterX = cx + lateralX;
   const projCenterY = cy - liftPx;
-  const lightDir: Vec3 = [0.28, -0.52, 0.81]; // soft overhead studio lamp
+  const lightDir: Vec3 = [0.28, -0.52, 0.81];
 
   const visible = CUBE_FACES.map((f) => {
     const n = rotateVec(f.normal, rx, ry, rz);
@@ -179,14 +189,12 @@ function renderDieFrame(
       ]),
     );
 
-    // Subtle solid ceramic shading driven by true 3D normal dot lightDir
     const dot = Math.max(0, Math.min(1, n[0] * lightDir[0] + n[1] * lightDir[1] + n[2] * lightDir[2]));
-    const lum = Math.round(212 + dot * 43); // 212..255 warm ivory ceramic
+    const lum = Math.round(212 + dot * 43);
     const warmR = Math.min(255, lum);
     const warmG = Math.max(0, lum - 3);
     const warmB = Math.max(0, lum - 10);
 
-    // Draw slightly inflated dark ceramic bevel backing so adjacent faces seal cleanly with rounded look
     ctx.save();
     drawRoundedQuad(ctx, quad, 0.22);
     ctx.fillStyle = `rgb(${warmR}, ${warmG}, ${warmB})`;
@@ -196,7 +204,6 @@ function renderDieFrame(
     ctx.strokeStyle = `rgba(${Math.round(lum * 0.72)}, ${Math.round(lum * 0.68)}, ${Math.round(lum * 0.6)}, 0.58)`;
     ctx.stroke();
 
-    // Inner specular sheen across face
     const innerHighlight = ctx.createLinearGradient(quad[0][0], quad[0][1], quad[2][0], quad[2][1]);
     innerHighlight.addColorStop(0, `rgba(255,255,255,${(0.28 + dot * 0.2).toFixed(2)})`);
     innerHighlight.addColorStop(0.55, 'rgba(255,255,255,0)');
@@ -204,7 +211,6 @@ function renderDieFrame(
     ctx.fillStyle = innerHighlight;
     ctx.fill();
 
-    // 3. Draw true 3D-projected recessed glossy pips on this face
     const pips = PIP_MAP[f.value];
     const isOne = f.value === 1;
     const pipRadiusBase = cubeSize * (isOne ? 0.125 : 0.09);
@@ -218,17 +224,8 @@ function renderDieFrame(
       const depthScale = (fov / (fov - worldP[2])) * scaleGrow;
       const pr = pipRadiusBase * depthScale;
 
-      // Project tangent axes so pips foreshorten into crisp ellipses as the cube rotates!
-      const [rxPt, ryPt] = project([
-        worldP[0] + r[0] * 10,
-        worldP[1] + r[1] * 10,
-        worldP[2] + r[2] * 10,
-      ]);
-      const [uxPt, uyPt] = project([
-        worldP[0] + u[0] * 10,
-        worldP[1] + u[1] * 10,
-        worldP[2] + u[2] * 10,
-      ]);
+      const [rxPt, ryPt] = project([worldP[0] + r[0] * 10, worldP[1] + r[1] * 10, worldP[2] + r[2] * 10]);
+      const [uxPt, uyPt] = project([worldP[0] + u[0] * 10, worldP[1] + u[1] * 10, worldP[2] + u[2] * 10]);
       const ax = (rxPt - sx) / 10;
       const ay = (ryPt - sy) / 10;
       const bx = (uxPt - sx) / 10;
@@ -240,7 +237,6 @@ function renderDieFrame(
       ctx.arc(0, 0, pr / Math.max(0.4, depthScale), 0, Math.PI * 2);
       ctx.fillStyle = isOne ? '#DC2626' : '#18191d';
       ctx.fill();
-      // Subtle specular glint inside pip
       ctx.beginPath();
       ctx.arc(-pr * 0.24, -pr * 0.24, pr * 0.24, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255,255,255,0.34)';
@@ -253,9 +249,8 @@ function renderDieFrame(
 
 /**
  * Bulletproof Retina Canvas 3D Ceramic Die
- * - Uses pure 3D rotation matrices + painter's algorithm (100% immune to Firefox/Safari preserve-3d disappearance!)
- * - Crisp at 2x/3x Retina DPR, silky 60/120fps physics multi-bounce trajectory + dynamic shadow
- * - Fires wood-clack bounce SFX synced to exact physical touchdowns
+ * - Uses refs for geometry/offset so the roll effect ONLY depends on [rollSeq] (eliminates cancelled-animation blank canvas bug in Firefox/Chrome!)
+ * - Includes a timeout watchdog so even background/throttled tabs always settle cleanly & stay clickable
  */
 export function Dice3D({
   value,
@@ -269,11 +264,19 @@ export function Dice3D({
 }: Dice3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [throwing, setThrowing] = useState(false);
+  const throwingRef = useRef(false);
   const lastFaceRef = useRef<number>(value ?? 6);
   if (value !== null) {
     lastFaceRef.current = value;
   }
   const face = lastFaceRef.current;
+
+  const canvasSize = Math.max(64, Math.round(arenaPx));
+  const vertOffset = statusLabel ? -cubePx * 0.08 : 0;
+
+  // Always keep latest dimensions & face in refs so active roll animations are NEVER canceled by label/resize re-renders!
+  const dimsRef = useRef({ canvasSize, cubePx, vertOffset, face });
+  dimsRef.current = { canvasSize, cubePx, vertOffset, face };
 
   const curRotRef = useRef<[number, number, number]>([
     FACE_ROTATIONS[face][0],
@@ -282,61 +285,82 @@ export function Dice3D({
   ]);
   const lastSeqRef = useRef(rollSeq);
   const rafRef = useRef<number | null>(null);
+  const watchdogRef = useRef<number | null>(null);
+  const lastClickMsRef = useRef(0);
 
-  const canvasSize = Math.max(64, Math.round(arenaPx));
-  const vertOffset = statusLabel ? -cubePx * 0.08 : 0;
-
-  // Draw resting frame cleanly whenever idle or resized
+  // Draw resting frame whenever idle or resized
   useEffect(() => {
-    if (throwing) return;
+    if (throwingRef.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
-    canvas.width = Math.round(canvasSize * dpr);
-    canvas.height = Math.round(canvasSize * dpr);
-    const ctx = canvas.getContext('2d');
+    const { ctx } = ensureCanvasBacking(canvas, canvasSize);
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const [tx, ty] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
     curRotRef.current = [tx, ty, 0];
     renderDieFrame(ctx, canvasSize, cubePx, tx, ty, 0, 0, 0, vertOffset);
   }, [face, throwing, canvasSize, cubePx, vertOffset]);
 
-  // Physics-driven rAF 3D roll animation
+  // Roll animation — STRICTLY depends on [rollSeq] so statusLabel/resize changes can NEVER cancel & leave canvas blank!
   useEffect(() => {
     if (rollSeq === 0 || rollSeq === lastSeqRef.current) return;
     lastSeqRef.current = rollSeq;
 
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    if (watchdogRef.current !== null) window.clearTimeout(watchdogRef.current);
+
+    throwingRef.current = true;
     setThrowing(true);
     sfx.playDiceRattle();
-
-    const canvas = canvasRef.current;
-    const dpr = Math.min(3, window.devicePixelRatio || 1);
-    if (canvas) {
-      canvas.width = Math.round(canvasSize * dpr);
-      canvas.height = Math.round(canvasSize * dpr);
-    }
 
     const startTime = performance.now();
     const duration = 760;
 
     const [sx, sy, sz] = curRotRef.current;
-    const [tx, ty] = FACE_ROTATIONS[face] ?? FACE_ROTATIONS[6];
+    const targetFace = dimsRef.current.face;
+    const [tx, ty] = FACE_ROTATIONS[targetFace] ?? FACE_ROTATIONS[6];
     const dirX = Math.random() > 0.5 ? 1 : -1;
     const dirY = Math.random() > 0.5 ? 1 : -1;
     const dirZ = Math.random() > 0.5 ? 1 : -1;
     const goalX = tx + (2 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirX;
     const goalY = ty + (2 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirY;
     const goalZ = (1 + Math.floor(Math.random() * 2)) * Math.PI * 2 * dirZ;
-    const driftX = (Math.random() - 0.5) * (cubePx * 0.4);
+    const driftX = (Math.random() - 0.5) * (dimsRef.current.cubePx * 0.4);
 
     let b1 = false;
     let b2 = false;
     let b3 = false;
+    let settled = false;
+
+    const finishRoll = () => {
+      if (settled) return;
+      settled = true;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (watchdogRef.current !== null) {
+        window.clearTimeout(watchdogRef.current);
+        watchdogRef.current = null;
+      }
+      const d = dimsRef.current;
+      const [ftx, fty] = FACE_ROTATIONS[d.face] ?? FACE_ROTATIONS[6];
+      curRotRef.current = [ftx, fty, 0];
+      throwingRef.current = false;
+      setThrowing(false);
+
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const { ctx } = ensureCanvasBacking(canvas, d.canvasSize);
+        if (ctx) {
+          renderDieFrame(ctx, d.canvasSize, d.cubePx, ftx, fty, 0, 0, 0, d.vertOffset);
+        }
+      }
+    };
 
     const step = (now: number) => {
+      if (settled) return;
       const t = Math.min(1, (now - startTime) / duration);
+      const d = dimsRef.current;
       const h = bounceHeight(t);
       const lateralX = Math.sin(t * Math.PI) * (1 - t) * driftX;
 
@@ -359,36 +383,52 @@ export function Dice3D({
       const ry = sy + (goalY - sy) * ease - wobble * 0.6 * dirY;
       const rz = sz + (goalZ - sz) * ease + wobble * 0.35;
 
-      const ctx = canvasRef.current?.getContext('2d');
-      if (ctx) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderDieFrame(ctx, canvasSize, cubePx, rx, ry, rz, h, lateralX, vertOffset);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const { ctx } = ensureCanvasBacking(canvas, d.canvasSize);
+        if (ctx) {
+          renderDieFrame(ctx, d.canvasSize, d.cubePx, rx, ry, rz, h, lateralX, d.vertOffset);
+        }
       }
 
       if (t < 1) {
         rafRef.current = requestAnimationFrame(step);
       } else {
-        rafRef.current = null;
-        curRotRef.current = [tx, ty, 0];
-        setThrowing(false);
+        finishRoll();
       }
     };
 
     rafRef.current = requestAnimationFrame(step);
+    // Watchdog guarantees settlement even if a browser tab pauses rAF mid-roll!
+    watchdogRef.current = window.setTimeout(finishRoll, duration + 160);
+
     return () => {
+      settled = true;
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      if (watchdogRef.current !== null) {
+        window.clearTimeout(watchdogRef.current);
+        watchdogRef.current = null;
+      }
+      throwingRef.current = false;
     };
-  }, [rollSeq, face, canvasSize, cubePx, vertOffset]);
+  }, [rollSeq]);
+
+  const handleClick = () => {
+    if (!canRoll) return;
+    const now = Date.now();
+    // Simple 450ms click debounce (never permanently locked by throwingRef!)
+    if (now - lastClickMsRef.current < 450) return;
+    lastClickMsRef.current = now;
+    onRoll();
+  };
 
   return (
     <button
       type="button"
-      onClick={() => {
-        if (canRoll && !throwing) onRoll();
-      }}
+      onClick={handleClick}
       disabled={!canRoll}
       aria-label={canRoll ? 'Roll dice' : `Dice shows ${value ?? face}`}
       className={`group relative w-full h-full flex items-center justify-center rounded-full focus:outline-none select-none ${
