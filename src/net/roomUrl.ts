@@ -1,4 +1,5 @@
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const DEFAULT_PUBLIC_ORIGIN = 'https://loduking.vercel.app';
 
 export function generateRoomCode(length = 6): string {
   const bytes = new Uint8Array(length);
@@ -14,11 +15,23 @@ export function normalizeRoomCode(raw: string): string {
   return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 }
 
+/**
+ * Always generate clean shareable invite links pointing to the live origin
+ * (e.g. https://loduking.vercel.app/?room=XXXXXX). If someone tests locally via
+ * 127.0.0.1 or localhost, keep same-origin so multi-tab local dev works seamlessly;
+ * non-http origins fall back to https://loduking.vercel.app.
+ */
 export function buildInviteUrl(roomCode: string): string {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = '';
-  url.searchParams.set('room', normalizeRoomCode(roomCode));
+  const code = normalizeRoomCode(roomCode);
+  const envOrigin = import.meta.env.VITE_PUBLIC_ORIGIN as string | undefined;
+  let origin = DEFAULT_PUBLIC_ORIGIN;
+  if (envOrigin && envOrigin.startsWith('http')) {
+    origin = envOrigin.replace(/\/+$/, '');
+  } else if (typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
+    origin = window.location.origin;
+  }
+  const url = new URL('/', origin);
+  url.searchParams.set('room', code);
   return url.toString();
 }
 
