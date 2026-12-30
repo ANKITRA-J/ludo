@@ -62,8 +62,9 @@ export function ReactionOverlay({ reactions }: { reactions: ReactionMessage[] })
           }
         >
           <span className="text-3xl drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)]">{r.emoji}</span>
-          <span className="mt-0.5 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-semibold text-white whitespace-nowrap border border-white/15 backdrop-blur-md">
-            {r.senderName}
+          <span className="mt-0.5 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-semibold text-white whitespace-nowrap border border-white/15 backdrop-blur-md flex items-center gap-1">
+            <span>{r.senderName}</span>
+            {r.isSpectator && <span className="text-[9px] text-teal-300">👁</span>}
           </span>
         </div>
       ))}

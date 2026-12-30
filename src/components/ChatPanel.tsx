@@ -79,11 +79,21 @@ export function ChatPanel({ messages, myClientId, onSend, onClose, compactHeader
               >
                 {!isMine && (
                   <span
-                    className="text-[10px] font-semibold mb-0.5 px-1 flex items-center gap-1"
-                    style={{ color: accent }}
+                    className="text-[10px] font-semibold mb-0.5 px-1 flex items-center gap-1.5"
+                    style={{ color: msg.isSpectator ? '#5eead4' : accent }}
                   >
                     <span>{msg.senderEmoji}</span>
                     <span>{msg.senderName}</span>
+                    {msg.isSpectator && (
+                      <span className="px-1.5 py-[1px] rounded-full bg-teal-400/15 border border-teal-300/25 text-[9px] font-semibold text-teal-200 leading-tight">
+                        Spectator
+                      </span>
+                    )}
+                  </span>
+                )}
+                {isMine && msg.isSpectator && (
+                  <span className="text-[9px] font-semibold mb-0.5 px-1.5 py-[1px] rounded-full bg-teal-400/15 border border-teal-300/25 text-teal-200">
+                    Spectator
                   </span>
                 )}
                 <div

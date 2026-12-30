@@ -208,17 +208,22 @@ export function useRoomController() {
             if (action.voluntary) {
               applyPlayerLeaveToBoard(b, found.seat.seatIndex, 'left', next.config.turnTimerSec, now);
               pushChatSystem(next, `${found.seat.emoji} ${found.seat.name} left the match`, now);
+              pushToast(`${found.seat.emoji} ${found.seat.name} left the match`, 'warn');
               checkRoomCompletion(next);
             } else if (found.seat.connected) {
               found.seat.connected = false;
               found.seat.disconnectedAtMs = now;
               pushChatSystem(next, `${found.seat.emoji} ${found.seat.name} disconnected`, now);
+              pushToast(`${found.seat.emoji} ${found.seat.name} disconnected`, 'warn');
             }
             commitHostState(next);
           } else {
             const spec = next.spectators.find((sp) => sp.clientId === action.clientId);
             if (spec) {
               next.spectators = next.spectators.filter((sp) => sp.clientId !== action.clientId);
+              if (action.voluntary) {
+                pushChatSystem(next, `👁 ${spec.name} stopped watching`, now);
+              }
               commitHostState(next);
             }
           }
@@ -245,6 +250,21 @@ export function useRoomController() {
 
           const existing = findPlayerSeat(next, p.clientId);
           if (existing) {
+            // If a player previously left voluntarily or was kicked mid-match, keep them watching live instead of resurrecting tokens!
+            if (next.phase === 'playing' && (existing.seat.status === 'left' || existing.seat.status === 'kicked')) {
+              if (!next.spectators.some((sp) => sp.clientId === p.clientId)) {
+                next.spectators.push({
+                  clientId: p.clientId,
+                  name: existing.seat.name,
+                  emoji: existing.seat.emoji,
+                  joinedAt: now,
+                  connected: true,
+                });
+                pushChatSystem(next, `👁 ${existing.seat.name} rejoined as spectator`, now);
+              }
+              commitHostState(next);
+              return;
+            }
             const wasOffline = !existing.seat.connected;
             existing.seat.connected = true;
             existing.seat.disconnectedAtMs = null;
@@ -252,6 +272,7 @@ export function useRoomController() {
             existing.seat.emoji = cleanEmoji;
             if (wasOffline && next.phase === 'playing') {
               pushChatSystem(next, `${existing.seat.emoji} ${existing.seat.name} reconnected`, now);
+              pushToast(`${existing.seat.emoji} ${existing.seat.name} reconnected`, 'good');
             }
             commitHostState(next);
             return;
@@ -310,13 +331,15 @@ export function useRoomController() {
           }
 
           // Seats full or match already underway -> enter as Spectator!
+          const specName = rawName || `Spectator ${next.spectators.length + 1}`;
           next.spectators.push({
             clientId: p.clientId,
-            name: rawName || `Spectator ${next.spectators.length + 1}`,
+            name: specName,
             emoji: cleanEmoji,
             joinedAt: now,
             connected: true,
           });
+          pushChatSystem(next, `👁 ${specName} is watching`, now);
           commitHostState(next);
           return;
         }
@@ -647,20 +670,21 @@ export function useRoomController() {
           next.matchNumber += 1;
           for (const b of next.boards) {
             const pair = await ensureHostSeed(b.boardId);
-            const preservedSeats = b.seats.map((s) =>
-              s
-                ? {
-                    ...s,
-                    tokens: Array.from({ length: b.tokensPerPlayer }, () => -1),
-                    missedTurns: 0,
-                    totalMissed: 0,
-                    status: 'active' as const,
-                    finishRank: null,
-                    captures: 0,
-                    sixesRolled: 0,
-                  }
-                : null,
-            );
+            const preservedSeats = b.seats.map((s) => {
+              // Drop players who left or stayed offline so no ghost players enter the rematch lobby
+              if (!s || s.status === 'left' || !s.connected) return null;
+              return {
+                ...s,
+                tokens: Array.from({ length: b.tokensPerPlayer }, () => -1),
+                missedTurns: 0,
+                totalMissed: 0,
+                status: 'active' as const,
+                finishRank: null,
+                captures: 0,
+                sixesRolled: 0,
+                disconnectedAtMs: null,
+              };
+            });
             const fresh = createEmptyBoard(b.boardId, b.seatsPerBoard, b.tokensPerPlayer, pair.commitHash);
             fresh.seats = preservedSeats;
             next.boards[b.boardId] = fresh;
@@ -987,11 +1011,44 @@ export function useRoomController() {
   // Notify peers cleanly if user closes tab / refreshes mid-match (soft disconnect -> reconnectable!)
   useEffect(() => {
     const onPageHide = () => {
-      if (!transportRef.current || !roomStateRef.current) return;
-      if (!isHostRef.current) {
+      const current = roomStateRef.current;
+      const myId = clientIdRef.current;
+      if (!transportRef.current || !current) return;
+      if (isHostRef.current) {
+        const candidates: Array<{ clientId: string; joinedAt: number }> = [];
+        for (const b of current.boards) {
+          for (const s of b.seats) {
+            if (s && s.connected && s.clientId !== myId && s.status === 'active') {
+              candidates.push({ clientId: s.clientId, joinedAt: s.joinedAt });
+            }
+          }
+        }
+        for (const sp of current.spectators) {
+          if (sp.connected && sp.clientId !== myId) {
+            candidates.push({ clientId: sp.clientId, joinedAt: sp.joinedAt });
+          }
+        }
+        candidates.sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId));
+        if (candidates[0]) {
+          const next = cloneState(current);
+          const found = findPlayerSeat(next, myId);
+          if (found) {
+            found.seat.connected = false;
+            found.seat.disconnectedAtMs = Date.now();
+            pushChatSystem(next, `${found.seat.emoji} ${found.seat.name} disconnected`, Date.now());
+          }
+          next.version += 1;
+          next.hostClientId = candidates[0].clientId;
+          transportRef.current.broadcast({
+            kind: 'HOST_HANDOFF',
+            state: next,
+            nextHostClientId: candidates[0].clientId,
+          });
+        }
+      } else {
         transportRef.current.broadcast({
           kind: 'ACTION',
-          action: { type: 'LEAVE_ROOM', clientId: clientIdRef.current, voluntary: false },
+          action: { type: 'LEAVE_ROOM', clientId: myId, voluntary: false },
         });
       }
     };
@@ -1090,7 +1147,7 @@ export function useRoomController() {
             }
           }
 
-          // Stale connection sweep (also catches BroadcastChannel tab closes!)
+          // Stale connection sweep (players AND spectators — also catches closed BroadcastChannel tabs!)
           for (const b of next.boards) {
             for (const s of b.seats) {
               if (!s || s.clientId === clientIdRef.current || s.status !== 'active') continue;
@@ -1099,9 +1156,21 @@ export function useRoomController() {
                 s.connected = false;
                 s.disconnectedAtMs = now;
                 pushChatSystem(next, `${s.emoji} ${s.name} disconnected`, now);
+                pushToast(`${s.emoji} ${s.name} disconnected`, 'warn');
                 dirty = true;
               }
             }
+          }
+
+          const beforeSpecs = next.spectators.length;
+          next.spectators = next.spectators.filter((sp) => {
+            if (sp.clientId === clientIdRef.current) return true;
+            const seen = lastSeenByClientRef.current.get(sp.clientId);
+            if (seen && now - seen > 12000) return false;
+            return true;
+          });
+          if (next.spectators.length !== beforeSpecs) {
+            dirty = true;
           }
 
           if (dirty) {
@@ -1220,13 +1289,16 @@ export function useRoomController() {
 
   const sendReaction = useCallback(
     (boardId: number, emoji: string) => {
-      const seat = roomStateRef.current ? findPlayerSeat(roomStateRef.current, clientIdRef.current)?.seat : null;
+      const state = roomStateRef.current;
+      const seat = state ? findPlayerSeat(state, clientIdRef.current)?.seat : null;
+      const amSpectator = Boolean(state && (!seat || seat.status === 'left' || seat.status === 'kicked'));
       const reaction: ReactionMessage = {
         id: `${clientIdRef.current}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         boardId,
         emoji,
-        senderName: profileRef.current.name.trim() || seat?.name || 'Player 1',
-        senderEmoji: profileRef.current.emoji,
+        senderName: seat?.name ?? (profileRef.current.name.trim() || 'Spectator'),
+        senderEmoji: seat?.emoji ?? profileRef.current.emoji,
+        isSpectator: amSpectator,
         xSeed: 0.14 + Math.random() * 0.72,
         timestamp: Date.now(),
       };
@@ -1239,14 +1311,20 @@ export function useRoomController() {
   const sendChat = useCallback(
     (text: string) => {
       sfx.unlock();
-      const seat = roomStateRef.current ? findPlayerSeat(roomStateRef.current, clientIdRef.current)?.seat : null;
+      const state = roomStateRef.current;
+      const seat = state ? findPlayerSeat(state, clientIdRef.current)?.seat : null;
+      const amSpectator = Boolean(state && (!seat || seat.status === 'left' || seat.status === 'kicked'));
+      const specEntry = state?.spectators.find((sp) => sp.clientId === clientIdRef.current);
       const msg: ChatMessage = {
         id: `c_${clientIdRef.current}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'chat',
         senderClientId: clientIdRef.current,
-        senderName: seat?.name ?? (profileRef.current.name.trim() || 'Player 1'),
-        senderEmoji: seat?.emoji ?? profileRef.current.emoji,
-        colorIndex: seat?.colorIndex,
+        senderName:
+          (amSpectator ? specEntry?.name : seat?.name) ??
+          (profileRef.current.name.trim() || (amSpectator ? 'Spectator' : 'Player 1')),
+        senderEmoji: (amSpectator ? specEntry?.emoji : seat?.emoji) ?? profileRef.current.emoji,
+        colorIndex: amSpectator ? undefined : seat?.colorIndex,
+        isSpectator: amSpectator,
         text: text.trim().slice(0, 180),
         timestamp: Date.now(),
       };
@@ -1260,7 +1338,9 @@ export function useRoomController() {
   const myClientId = clientIdRef.current;
   const mySeatInfo = roomState ? findPlayerSeat(roomState, myClientId) : null;
   const isHost = roomState?.hostClientId === myClientId;
-  const isSpectator = Boolean(roomState && !mySeatInfo);
+  const isSpectator = Boolean(
+    roomState && (!mySeatInfo || mySeatInfo.seat.status === 'left' || mySeatInfo.seat.status === 'kicked'),
+  );
 
   // Auto-focus the board I'm seated on when starting a multi-board match
   useEffect(() => {

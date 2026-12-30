@@ -127,6 +127,7 @@ export interface ChatMessage {
   senderName: string;
   senderEmoji: string;
   colorIndex?: number;
+  isSpectator?: boolean;
   text: string;
   timestamp: number;
 }
@@ -151,6 +152,7 @@ export interface ReactionMessage {
   emoji: string;
   senderName: string;
   senderEmoji: string;
+  isSpectator?: boolean;
   xSeed: number;
   timestamp: number;
 }
