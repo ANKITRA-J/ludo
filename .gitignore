@@ -5,3 +5,7 @@ tsconfig.tsbuildinfo
 *.log
 .env
 .env.*
+.wrangler/
+.dev.vars
+.dev.vars.*
+dist-cloudflare/

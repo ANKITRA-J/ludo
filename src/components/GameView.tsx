@@ -18,7 +18,7 @@ import { buildInviteUrl } from '../net/roomUrl';
 import { turnId } from '../net/sync';
 import { LudoBoard } from './LudoBoard';
 import { PlayerCard } from './PlayerRail';
-import { ReactionsBar } from './ReactionsBar';
+import { ReactionBubble, ReactionsBar } from './ReactionsBar';
 import { ChatPanel } from './ChatPanel';
 import { FairnessModal } from './FairnessModal';
 import { PodiumModal } from './PodiumModal';
@@ -111,12 +111,12 @@ export function GameView({
   // Only the confirmed roll can start the throw or reveal a result.
   const [requestedTurn, setRequestedTurn] = useState<string | null>(null);
   const turn = turnId(roomState, board);
-  const requestingRoll = !isHost && isMyTurnToRoll && requestedTurn === turn;
+  const requestingRoll = isMyTurnToRoll && requestedTurn === turn;
   const requestRoll = useCallback(() => {
     if (!isMyTurnToRoll || requestingRoll) return;
-    if (!isHost) setRequestedTurn(turn);
+    setRequestedTurn(turn);
     onRollDice(board.boardId);
-  }, [isMyTurnToRoll, requestingRoll, isHost, turn, onRollDice, board.boardId]);
+  }, [isMyTurnToRoll, requestingRoll, turn, onRollDice, board.boardId]);
 
   useEffect(() => {
     if (!requestingRoll) return;
@@ -150,10 +150,53 @@ export function GameView({
   };
 
   const occupiedSeats = board.seats.filter((s): s is BoardSeat => s !== null);
-  const half = Math.ceil(occupiedSeats.length / 2);
-  const leftSeats = occupiedSeats.slice(0, half).reverse();
-  const rightSeats = occupiedSeats.slice(half);
-  const boardReactions = reactions.filter((r) => r.boardId === board.boardId);
+  // Numbering runs from bottom left up the left edge and down the right.
+  // Vacant seats must not move other players to the opposite side.
+  const half = board.seatsPerBoard / 2;
+  const leftSeats = occupiedSeats.filter(s => s.seatIndex < half).reverse();
+  const rightSeats = occupiedSeats.filter(s => s.seatIndex >= half);
+  const boardReactions = reactions.filter(r => r.boardId === board.boardId);
+  const spectator = boardReactions.findLast(r => r.isSpectator);
+  const reactionFor = (seat: BoardSeat) => boardReactions.findLast(r => !r.isSpectator &&
+    (r.senderClientId ? r.senderClientId === seat.clientId : r.id.startsWith(seat.clientId + '_')));
+  const rail = (seats: BoardSeat[], left: boolean) => {
+    const bubbles = (upper: boolean) => (
+      <div className={`pointer-events-none flex-1 min-h-0 flex gap-2 overflow-hidden ${left ? 'items-end' : 'items-start'} ${upper ? 'flex-col justify-end' : 'flex-col justify-start'}`}>
+        {seats.map(seat => {
+          const row = left ? half - 1 - seat.seatIndex : seat.seatIndex - half;
+          const above = half === 1 ? !left : row < half / 2;
+          const reaction = reactionFor(seat);
+          return above === upper && reaction && (
+            <ReactionBubble key={reaction.id} reaction={reaction} colorIndex={seat.colorIndex} />
+          );
+        })}
+      </div>
+    );
+    return (
+      <aside className="relative hidden lg:flex flex-col gap-2.5 w-52 shrink-0 justify-center" data-rail={left ? 'left' : 'right'}>
+        {bubbles(true)}
+        {seats.map(seat => (
+          <PlayerCard
+            key={seat.seatIndex}
+            seat={seat}
+            board={board}
+            isActive={board.status === 'playing' && board.turnSeatIndex === seat.seatIndex}
+            isMe={seat.clientId === myClientId}
+            canViewerKick={isSeatedHere}
+            clockOffsetMs={clockOffsetMs}
+            turnTimerSec={roomState.config.turnTimerSec}
+            onKick={si => onKickPlayer(board.boardId, si)}
+          />
+        ))}
+        {bubbles(false)}
+        {!left && spectator && (
+          <div className="absolute top-3 right-0 max-w-full pointer-events-none">
+            <ReactionBubble key={spectator.id} reaction={spectator} />
+          </div>
+        )}
+      </aside>
+    );
+  };
 
   const isMyOpeningBaseSix =
     board.status === 'playing' &&
@@ -299,27 +342,13 @@ export function GameView({
               clockOffsetMs={clockOffsetMs}
               turnTimerSec={roomState.config.turnTimerSec}
               onKick={(si) => onKickPlayer(board.boardId, si)}
+              reaction={reactionFor(seat)}
               compact
             />
           ))}
         </div>
 
-        {/* Desktop Left Seat Rail */}
-        <aside className="hidden lg:flex flex-col gap-2.5 w-52 shrink-0 justify-center">
-          {leftSeats.map((seat) => (
-            <PlayerCard
-              key={seat.seatIndex}
-              seat={seat}
-              board={board}
-              isActive={board.status === 'playing' && board.turnSeatIndex === seat.seatIndex}
-              isMe={seat.clientId === myClientId}
-              canViewerKick={isSeatedHere}
-              clockOffsetMs={clockOffsetMs}
-              turnTimerSec={roomState.config.turnTimerSec}
-              onKick={(si) => onKickPlayer(board.boardId, si)}
-            />
-          ))}
-        </aside>
+        {rail(leftSeats, true)}
 
         {/* Center Hero Board */}
         <main className="h-[calc(100vw-20px)] lg:h-auto lg:flex-1 min-h-0 min-w-0 flex items-center justify-center">
@@ -335,27 +364,11 @@ export function GameView({
               turnTimerSec={roomState.config.turnTimerSec}
               onRollDice={requestRoll}
               onMoveToken={(ti) => onMoveToken(board.boardId, ti)}
-              reactions={boardReactions}
             />
           </div>
         </main>
 
-        {/* Desktop Right Seat Rail */}
-        <aside className="hidden lg:flex flex-col gap-2.5 w-52 shrink-0 justify-center">
-          {rightSeats.map((seat) => (
-            <PlayerCard
-              key={seat.seatIndex}
-              seat={seat}
-              board={board}
-              isActive={board.status === 'playing' && board.turnSeatIndex === seat.seatIndex}
-              isMe={seat.clientId === myClientId}
-              canViewerKick={isSeatedHere}
-              clockOffsetMs={clockOffsetMs}
-              turnTimerSec={roomState.config.turnTimerSec}
-              onKick={(si) => onKickPlayer(board.boardId, si)}
-            />
-          ))}
-        </aside>
+        {rail(rightSeats, false)}
 
         {/* Persistent Side Chat History Panel on Wide Desktop (xl+) */}
         <aside className="hidden xl:flex flex-col w-64 shrink-0 py-1 min-h-0">
@@ -381,6 +394,11 @@ export function GameView({
             <div role="status" className="relative overflow-hidden flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
               style={{ color: activeColor.light, borderColor: activeColor.glow }}>
               {statusText}{progress}
+            </div>
+          )}
+          {spectator && (
+            <div className="absolute right-14 bottom-3 max-w-[43%] pointer-events-none">
+              <ReactionBubble key={spectator.id} reaction={spectator} />
             </div>
           )}
           <ReactionsBar onSend={(em) => onSendReaction(board.boardId, em)} />

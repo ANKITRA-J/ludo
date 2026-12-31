@@ -1,12 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { BoardState, ReactionMessage } from '../types/game';
+import type { BoardState } from '../types/game';
 import { getBoardGeometry } from '../game/boardGeometry';
 import { BoardBase, BoardTrack } from './BoardSurface';
 import { getSeatColor } from '../game/colors';
 import { animateMove } from './animateMove';
 import { layoutTokens } from '../game/tokenLayout';
 import { Dice3D } from './Dice3D';
-import { ReactionOverlay } from './ReactionsBar';
 
 interface LudoBoardProps {
   board: BoardState;
@@ -18,7 +17,6 @@ interface LudoBoardProps {
   turnTimerSec: number;
   onRollDice: () => void;
   onMoveToken: (tokenIndex: number) => void;
-  reactions?: ReactionMessage[];
 }
 
 export function LudoBoard({
@@ -31,7 +29,6 @@ export function LudoBoard({
   turnTimerSec,
   onRollDice,
   onMoveToken,
-  reactions = [],
 }: LudoBoardProps) {
   const geom = useMemo(() => getBoardGeometry(board.seatsPerBoard), [board.seatsPerBoard]);
   const boardHostRef = useRef<HTMLDivElement | null>(null);
@@ -555,8 +552,6 @@ export function LudoBoard({
 
         <div ref={effectsRef} aria-hidden="true" className="pointer-events-none absolute inset-0 z-25" />
 
-        {/* Floating emoji reactions */}
-        <ReactionOverlay reactions={reactions} />
       </div>
       </div>
     </div>

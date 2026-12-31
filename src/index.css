@@ -158,15 +158,16 @@
   transform-origin: center;
 }
 
-@keyframes reaction-rise {
-  0% { transform: translate3d(0, 0, 0) scale(0.45); opacity: 0; }
-  16% { transform: translate3d(0, -24px, 0) scale(1.18); opacity: 1; }
-  80% { transform: translate3d(var(--drift, 14px), -170px, 0) scale(0.98); opacity: 0.92; }
-  100% { transform: translate3d(var(--drift, 18px), -220px, 0) scale(0.82); opacity: 0; }
+@keyframes reaction-pop {
+  0% { transform: translateY(5px) scale(0.84); opacity: 0; }
+  9% { transform: translateY(0) scale(1.05); opacity: 1; }
+  16%, 85% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.96); opacity: 0; }
 }
 
-.animate-reaction-rise {
-  animation: reaction-rise 2.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.reaction-bubble {
+  animation: reaction-pop 2.4s ease-out forwards;
+  flex-shrink: 0;
 }
 
 @keyframes toast-in {
@@ -205,7 +206,7 @@
 .token-node, button { touch-action: manipulation; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-arena-pulse, .animate-token-ring, .animate-reaction-rise { animation: none; }
+  .animate-arena-pulse, .animate-token-ring, .reaction-bubble { animation: none; }
 }
 
 /* Native dark select option styling */

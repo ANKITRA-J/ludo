@@ -1,9 +1,9 @@
 # LoduKing
 
-Online multiplayer Ludo built with React, TypeScript, Tailwind CSS, and serverless WebRTC (`trystero`).
+Online multiplayer Ludo built with React, TypeScript, Tailwind CSS, and pure WebSockets on Cloudflare Workers + Durable Objects (Hibernation API).
 
 ## Features
-- **Online-Only, \$0 Server Cost**: Per-room WebRTC peer-to-peer rooms (`room-<CODE>`) via decentralized Nostr signaling relays + `BroadcastChannel` multi-tab sync — no backend server required, and separate groups of 8 players never share game state.
+- **Single-Worker WebSockets (Hibernation API)**: One SQLite-backed `LudoRoom` Durable Object per room code (`?room=XXXXXX`) — instant joins, zero NAT/STUN issues, zero host-migration freezes, edge-handled `ping`/`pong` heartbeats (`setWebSocketAutoResponse`), and static assets served directly from Cloudflare's edge (`run_worker_first: ["/api/*"]`).
 - **2, 4, 6 & 8 Player Boards**: Classic 1v1 / 4P Cross, 6P Hexagon Star, and 8P Octagon Mega boards with exact mathematical geometry, a dark neon palette, individually visible stacked pawns, and automatic square framing via `ResizeObserver`.
 - **1-Link Join & Spectating**: Share `?room=XXXXXX` to join directly with a name and emoji avatar. When seats fill or a match has already started, newcomers automatically enter as spectators.
 - **Movement and dice** — Pawns follow a continuous path through each square. The center die rolls for 500 ms with two softer bounces. Landing sounds and move hints follow the animation, and reduced motion skips the travel.
@@ -24,19 +24,22 @@ The host determines the rule before drawing the roll. The Fair Play Log shows fu
 ## Local Development
 ```bash
 npm install
-npm run dev
+npm run cf:dev
 ```
+This builds the SPA + Worker and serves both on `http://127.0.0.1:8787` with a local Durable Object.
 
 ## Multiplayer checks
 
 Run `npm test` with Node.js 22.18+ or 24+ for the animation, rules, layout and synchronization tests. The tests simulate complete matches on all four board sizes and check interrupted moves, capture returns, delayed inputs, skipped updates, capped histories and host changes.
 
-The host sends full positions on each change with only the new chat, event and roll records during play. Joining, reconnecting, missing an update or changing hosts triggers a full snapshot. An open older client can keep the room in full snapshot mode until everyone refreshes.
+The Durable Object sends full positions on each change with only the new chat, event and roll records during play. Joining, reconnecting, or missing an update triggers a full snapshot.
 
-For an end-to-end check, open separate Firefox windows and join the same room. Tabs on one origin also use BroadcastChannel. To test the WebRTC path alone, use different browser profiles or separate devices. Check both boards after bonus rolls, captures, tab switches and a host exit.
+For an end-to-end check, open two tabs on `http://127.0.0.1:8787` and join the same room. Check both boards after bonus rolls, captures, tab switches, refreshes and player exits.
 
-## Build & Free Hosting
+## Build & Deploy (Cloudflare Workers)
 ```bash
-npm run build
+npm run cf:check
+npx wrangler login   # once
+npm run cf:deploy
 ```
 Deploy the static `dist/` folder to **GitHub Pages**, **Cloudflare Pages**, **Vercel**, or **Netlify** (`vite.config.ts` uses `base: './'`).

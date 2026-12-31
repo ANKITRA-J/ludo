@@ -9,7 +9,11 @@ export function App() {
 
   return (
     <div className="relative h-dvh w-full overflow-hidden">
-      {/* Subtle Apple-style floating toasts */}
+      {ctrl.roomState && ctrl.connectionState === 'reconnecting' && (
+        <div role="status" className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full apple-pill px-3 py-1 text-xs text-amber-300">
+          Reconnecting…
+        </div>
+      )}
       {ctrl.toasts.length > 0 && (
         <div className="pointer-events-none fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5 w-full max-w-xs px-4">
           {ctrl.toasts.map((t) => (
@@ -38,7 +42,7 @@ export function App() {
               <p className="text-[12px] text-white/50 mt-1">
                 {ctrl.joinTimedOut
                   ? 'Host not found yet. Keep the invite link open.'
-                  : 'Connecting directly to the room.'}
+                  : 'Connecting to the room.'}
               </p>
             </div>
             <button

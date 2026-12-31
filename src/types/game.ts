@@ -166,7 +166,8 @@ export interface ReactionMessage {
   senderName: string;
   senderEmoji: string;
   isSpectator?: boolean;
-  xSeed: number;
+  senderClientId?: string;
+  xSeed?: number; // Older WebRTC clients expect a numeric horizontal position.
   timestamp: number;
 }
 

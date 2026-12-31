@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Ban, Check, WifiOff } from 'lucide-react';
-import type { BoardSeat, BoardState } from '../types/game';
+import type { BoardSeat, BoardState, ReactionMessage } from '../types/game';
 import { getSeatColor } from '../game/colors';
 import { getBoardGeometry } from '../game/boardGeometry';
 import { MISSES_TO_UNLOCK_KICK } from '../game/rules';
@@ -16,6 +16,7 @@ interface PlayerCardProps {
   turnTimerSec: number;
   onKick: (seatIndex: number) => void;
   compact?: boolean;
+  reaction?: ReactionMessage;
 }
 
 export function PlayerCard({
@@ -28,6 +29,7 @@ export function PlayerCard({
   turnTimerSec,
   onKick,
   compact = false,
+  reaction,
 }: PlayerCardProps) {
   const card = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -145,6 +147,10 @@ export function PlayerCard({
           >
             {seat.status === 'kicked' ? '🚫' : seat.status === 'left' ? '🚪' : seat.emoji}
           </div>
+          {reaction && (
+            <span key={reaction.id} className="reaction-bubble absolute inset-0 rounded-full bg-[#10172e] grid place-items-center text-2xl"
+              data-reaction={seat.clientId}>{reaction.emoji}</span>
+          )}
           {!seat.connected && seat.status === 'active' && (
             <span
               title="Reconnecting"

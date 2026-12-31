@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Smile } from 'lucide-react';
-import { REACTION_EMOJIS } from '../game/colors';
+import { getSeatColor, REACTION_EMOJIS } from '../game/colors';
 import type { ReactionMessage } from '../types/game';
 
 interface ReactionsBarProps {
@@ -46,28 +46,16 @@ export function ReactionsBar({ onSend }: ReactionsBarProps) {
   );
 }
 
-export function ReactionOverlay({ reactions }: { reactions: ReactionMessage[] }) {
-  if (reactions.length === 0) return null;
+// Desktop bubbles live outside the board. Keep only the latest reaction in
+// each seat's slot so a burst cannot cover a neighboring player or the die.
+export function ReactionBubble({ reaction, colorIndex }: { reaction: ReactionMessage; colorIndex?: number }) {
+  const color = colorIndex === undefined ? '#c4d2fa' : getSeatColor(colorIndex).light;
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden z-30">
-      {reactions.map((r) => (
-        <div
-          key={r.id}
-          className="absolute bottom-4 flex flex-col items-center animate-reaction-rise"
-          style={
-            {
-              left: `${(r.xSeed * 100).toFixed(1)}%`,
-              '--drift': `${((r.xSeed - 0.5) * 44).toFixed(0)}px`,
-            } as React.CSSProperties
-          }
-        >
-          <span className="text-3xl drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)]">{r.emoji}</span>
-          <span className="mt-0.5 px-2 py-0.5 rounded-full bg-black/75 text-[10px] font-semibold text-white whitespace-nowrap border border-white/15 backdrop-blur-md flex items-center gap-1">
-            <span>{r.senderName}</span>
-            {r.isSpectator && <span className="text-[9px] text-teal-300">👁</span>}
-          </span>
-        </div>
-      ))}
+    <div className="reaction-bubble pointer-events-none flex items-center gap-2 max-w-full rounded-full pl-2 pr-3 py-1 bg-[#10172e] border"
+      data-reaction={reaction.senderClientId} style={{ borderColor: color + '88', color }}>
+      <span className="text-2xl leading-tight">{reaction.emoji}</span>
+      <span className="truncate text-xs font-semibold">{reaction.senderName}</span>
+      {reaction.isSpectator && <span aria-label="Spectator">👁</span>}
     </div>
   );
 }
