@@ -359,10 +359,12 @@ export function LudoBoard({
             const isActive = board.status === 'playing' && board.turnSeatIndex === yard.seatIndex;
             if (isRadial) {
               const N = geom.seatsPerBoard;
-              const angleDeg = 90 + (yard.seatIndex + 0.5) * (360 / N);
-              const flip = angleDeg > 90 && angleDeg < 270;
-              const textAngle = flip ? angleDeg + 180 : angleDeg;
-              const tabW = N === 6 ? 136 : 96;
+              // Tangential to the yard's flat outer edge (matches classic polygon tabs)
+              const angleDeg = (yard.seatIndex + 0.5) * (360 / N);
+              const norm = ((angleDeg % 360) + 360) % 360;
+              const flip = norm > 90 && norm < 270;
+              const textAngle = flip ? norm + 180 : norm;
+              const tabW = N === 6 ? 136 : 98;
               const tabH = N === 6 ? 28 : 24;
               const isLight = col.id === 'amber';
               return (
