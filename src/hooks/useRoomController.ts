@@ -48,7 +48,7 @@ export function useRoomController() {
   const reactionIds = useRef(new Set<string>());
   const toastSeqRef = useRef(0);
   const profileRef = useRef<PlayerProfile>(profile);
-  const prevBoardSnapRef = useRef<Map<number, { moveSeq: number; turnSeat: number; status: string }>>(new Map());
+  const prevBoardSnapRef = useRef<Map<number, { moveSeq: number; turnSeat: number; status: string; lastEventId: number }>>(new Map());
 
   useEffect(() => () => roomConnRef.current?.stop(), []);
 
@@ -110,8 +110,8 @@ export function useRoomController() {
         if (board.status === 'finished' && prev.status === 'playing') {
           sfx.playVictory();
         }
-        const kickedNow = board.events.at(-1);
-        if (kickedNow && kickedNow.text.includes('was kicked') && prev.turnSeat !== board.turnSeatIndex) {
+        const lastEvent = board.events.at(-1);
+        if (lastEvent && lastEvent.id > prev.lastEventId && lastEvent.text.includes('was kicked')) {
           sfx.playKick();
         }
       }
@@ -119,6 +119,7 @@ export function useRoomController() {
         moveSeq: board.moveSeq,
         turnSeat: board.turnSeatIndex,
         status: board.status,
+        lastEventId: board.events.at(-1)?.id ?? 0,
       });
     }
   }, [pushToast]);
@@ -245,8 +246,8 @@ export function useRoomController() {
     });
   }, [sendAction, roomState]);
 
-  const kickPlayer = useCallback((boardId: number, targetSeatIndex: number) => {
-    sendAction({ type: 'KICK_PLAYER', clientId: clientIdRef.current, boardId, targetSeatIndex });
+  const kickPlayer = useCallback((boardId: number, targetSeatIndex: number, vote: 'add' | 'remove' = 'add') => {
+    sendAction({ type: 'KICK_PLAYER', clientId: clientIdRef.current, boardId, targetSeatIndex, vote });
   }, [sendAction]);
 
   const rematch = useCallback(() => {

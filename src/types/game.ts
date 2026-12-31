@@ -33,6 +33,8 @@ export interface BoardSeat {
   tokens: number[];
   /** Number of missed tries (timer expired without acting). Kick unlocks strictly when >= 2. */
   missedTurns: number;
+  /** Client IDs of active players currently voting to kick this seat. */
+  kickVotes?: string[];
   /** Total turns taken manually or missed */
   totalMissed: number;
   /** Whether player has taken at least one manual action in their current absence check */
@@ -180,7 +182,7 @@ export type ClientAction =
   | { type: 'START_MATCH'; clientId: string }
   | { type: 'ROLL_DICE'; turnId: string; clientId: string; boardId: number; clientNonce: string }
   | { type: 'MOVE_TOKEN'; turnId: string; clientId: string; boardId: number; tokenIndex: number }
-  | { type: 'KICK_PLAYER'; clientId: string; boardId: number; targetSeatIndex: number }
+  | { type: 'KICK_PLAYER'; clientId: string; boardId: number; targetSeatIndex: number; vote?: 'add' | 'remove' }
   | { type: 'REMATCH'; clientId: string }
   | { type: 'REACTION'; reaction: ReactionMessage }
   | { type: 'CHAT'; message: ChatMessage }

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getBoardGeometry, getGlobalTrackIndex } from '../src/game/boardGeometry.ts';
 import {
-  ROLL_DURATION_MS, advanceTurn, applyDiceRollToBoard, applyTokenMoveToBoard, applyTurnTimeoutToBoard,
-  createRoomState, createSeat, getLegalTokenMoves, moveInRoom, pushBoardEvent, pushChatSystem, rollId, rollAssist,
+  ROLL_DURATION_MS, advanceTurn, applyDiceRollToBoard, applyKickVoteToBoard, applyPlayerLeaveToBoard,
+  applyTokenMoveToBoard, applyTurnTimeoutToBoard, canKickSeat, createRoomState, createSeat,
+  getKickVoteStatus, getLegalTokenMoves, moveInRoom, pruneKickVotes, pushBoardEvent, pushChatSystem,
+  rollId, rollAssist,
 } from '../src/game/rules.ts';
 import { rollStats } from '../src/game/rollStats.ts';
 import { computeFairDieRoll, createRollCommitment, generateSeed, verifyRollRecord } from '../src/game/fairDice.ts';
@@ -397,4 +399,105 @@ test('roll one gets a new identity on rematch and only its result waits for land
   assert.deepEqual(synced.chat.filter(m => m.revealAfterRoll !== id).map(m => m.text), ['previous roll', 'hello']);
   assert.deepEqual(synced.chat.map(m => m.text), ['previous roll', 'rolled a 6', 'hello']);
   assert.deepEqual(synced.chat, chatting.chat);
+});
+
+test('vote kick requires at least 75% of available opponents across 2 to 8 active players', () => {
+  const cases = [
+    [2, 2, 1],
+    [4, 3, 2],
+    [4, 4, 3],
+    [6, 5, 3],
+    [6, 6, 4],
+    [8, 7, 5],
+    [8, 8, 6],
+  ];
+  for (const [capacity, activeCount, needed] of cases) {
+    const state = room(capacity);
+    const b = state.boards[0];
+    for (let i = activeCount; i < capacity; i++) b.seats[i] = null;
+    b.seats[0].missedTurns = 2;
+    assert.equal(getKickVoteStatus(b, 0).required, needed);
+
+    // Self, spectator, and non-unlocked targets are rejected
+    assert.equal(canKickSeat(state, b, 'p0', 0).allowed, false);
+    assert.equal(canKickSeat(state, b, 'spec', 0).allowed, false);
+    assert.equal(canKickSeat(state, b, 'p1', 1).allowed, false);
+
+    // Votes below threshold do not kick
+    for (let voter = 1; voter < needed; voter++) {
+      const res = applyKickVoteToBoard(b, 0, 'p' + voter, 'Player ' + voter, 'add', 20, 1000 + voter);
+      assert.equal(res.changed, true);
+      assert.equal(res.kicked, false);
+      assert.equal(b.seats[0].status, 'active');
+    }
+
+    // Duplicate vote from same voter is idempotent (does not kick or unvote)
+    if (needed > 1) {
+      const dup = applyKickVoteToBoard(b, 0, 'p1', 'Player 1', 'add', 20, 1500);
+      assert.equal(dup.changed, false);
+      assert.equal(dup.kicked, false);
+      assert.equal(getKickVoteStatus(b, 0).count, needed - 1);
+    }
+
+    // Threshold vote kicks target and advances turn if it was theirs
+    const final = applyKickVoteToBoard(b, 0, 'p' + needed, 'Player ' + needed, 'add', 20, 2000);
+    assert.equal(final.changed, true);
+    assert.equal(final.kicked, true);
+    assert.equal(final.count, needed);
+    assert.equal(b.seats[0].status, 'kicked');
+    assert.equal(b.seats[0].kickVotes, undefined);
+    if (activeCount > 2) assert.equal(b.turnSeatIndex, 1);
+    else assert.equal(b.status, 'finished');
+  }
+});
+
+test('vote kick supports withdrawal, resets on manual action, and prunes departed/finished voters', () => {
+  const state = room(4);
+  const b = state.boards[0];
+  b.seats[0].missedTurns = 2;
+
+  // Add then withdraw a vote
+  assert.equal(applyKickVoteToBoard(b, 0, 'p1', 'Player 1', 'add', 20, 1000).count, 1);
+  const withdrawn = applyKickVoteToBoard(b, 0, 'p1', 'Player 1', 'remove', 20, 1100);
+  assert.equal(withdrawn.changed, true);
+  assert.equal(withdrawn.withdrew, true);
+  assert.equal(withdrawn.count, 0);
+  assert.equal(b.seats[0].kickVotes, undefined);
+
+  // Manual move resets missedTurns and clears votes
+  applyKickVoteToBoard(b, 0, 'p1', 'Player 1', 'add', 20, 1200);
+  applyDiceRollToBoard(b, 0, 6, 20, true, 1300);
+  assert.equal(moveInRoom(state, b, 0, 1600, false), true);
+  assert.equal(b.seats[0].missedTurns, 0);
+  assert.equal(b.seats[0].kickVotes, undefined);
+
+  // 5P: 2 votes out of 4 others does not kick (needs 3/4 = 75%); when 1 other finishes, 2/3 still needs 3/3
+  const state5 = room(6);
+  const b5 = state5.boards[0];
+  b5.seats[5].status = 'left'; // 5 active players left (target + 4 voters)
+  b5.seats[0].missedTurns = 2;
+  assert.equal(applyKickVoteToBoard(b5, 0, 'p1', 'Player 1', 'add', 20, 2000).kicked, false);
+  assert.equal(applyKickVoteToBoard(b5, 0, 'p2', 'Player 2', 'add', 20, 2100).kicked, false);
+  assert.equal(b5.seats[0].status, 'active');
+  // Disconnected voter is excluded from available voter pool (3 available -> 3/3 needed; 2 available -> 2/2 kicks)
+  b5.seats[4].connected = false;
+  assert.equal(getKickVoteStatus(b5, 0).required, 3);
+  assert.equal(canKickSeat(state5, b5, 'p4', 0).allowed, false);
+  // Finished player cannot vote either
+  b5.seats[3].status = 'finished';
+  assert.equal(canKickSeat(state5, b5, 'p3', 0).allowed, false);
+  const cascaded = pruneKickVotes(b5, 20, 2200);
+  assert.equal(cascaded.length, 1);
+  assert.equal(b5.seats[0].status, 'kicked');
+
+  // Legacy room without kickVotes field remains safe
+  const legacy = room(4);
+  const lb = legacy.boards[0];
+  lb.seats[3] = null;
+  delete lb.seats[0].kickVotes;
+  lb.seats[0].missedTurns = 2;
+  assert.deepEqual(getKickVoteStatus(lb, 0).votes, []);
+  assert.equal(getKickVoteStatus(lb, 0).required, 2);
+  applyPlayerLeaveToBoard(lb, 2, 'left', 20, 3000);
+  assert.equal(getKickVoteStatus(lb, 0).required, 1);
 });

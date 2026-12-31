@@ -55,7 +55,16 @@ export function readAction(raw: ClientAction, state: RoomState, clientId: string
     case 'LEAVE_ROOM':
       return { type: raw.type, clientId, voluntary: true };
     case 'KICK_PLAYER':
-      if (Number.isInteger(raw.targetSeatIndex)) return { type: raw.type, clientId, boardId: 0, targetSeatIndex: raw.targetSeatIndex };
+      if (Number.isInteger(raw.targetSeatIndex) &&
+          (raw.vote === undefined || raw.vote === 'add' || raw.vote === 'remove')) {
+        return {
+          type: raw.type,
+          clientId,
+          boardId: 0,
+          targetSeatIndex: raw.targetSeatIndex,
+          ...(raw.vote ? { vote: raw.vote } : {}),
+        };
+      }
       return;
     case 'ROLL_DICE':
       if (typeof raw.clientNonce === 'string' && /^[a-f0-9]{24}$/.test(raw.clientNonce)) {

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { BoardSeat, ReactionMessage, RoomState } from '../types/game';
 import { getSeatColor } from '../game/colors';
-import { MISSES_TO_UNLOCK_KICK, rollId } from '../game/rules';
+import { MISSES_TO_UNLOCK_KICK, getKickVoteStatus, rollId } from '../game/rules';
 import { buildInviteUrl } from '../net/roomUrl';
 import { turnId } from '../net/sync';
 import { LudoBoard } from './LudoBoard';
@@ -37,7 +37,7 @@ interface GameViewProps {
   onToggleMute: () => void;
   onRollDice: (boardId: number) => void;
   onMoveToken: (boardId: number, tokenIndex: number) => void;
-  onKickPlayer: (boardId: number, targetSeatIndex: number) => void;
+  onKickPlayer: (boardId: number, targetSeatIndex: number, vote?: 'add' | 'remove') => void;
   onRematch: () => void;
   onLeave: () => void;
   onSendReaction: (boardId: number, emoji: string) => void;
@@ -103,8 +103,8 @@ export function GameView({
   const activeSeat = board.seats[board.turnSeatIndex];
   const activeColor = getSeatColor(activeSeat?.colorIndex ?? 0);
 
-  const isSeatedHere = board.seats.some(
-    (s) => s?.clientId === myClientId && s.status !== 'kicked' && s.status !== 'left',
+  const canVoteKick = board.seats.some(
+    (s) => s?.clientId === myClientId && s.status === 'active',
   );
   const isMyTurnToRoll =
     board.status === 'playing' &&
@@ -155,9 +155,17 @@ export function GameView({
 
   const occupiedSeats = board.seats.filter((s): s is BoardSeat => s !== null);
   const anyKickable =
-    isSeatedHere &&
+    canVoteKick &&
     board.status === 'playing' &&
     occupiedSeats.some((s) => s.status === 'active' && s.clientId !== myClientId && s.missedTurns >= MISSES_TO_UNLOCK_KICK);
+  const anyKickVotes =
+    board.status === 'playing' &&
+    occupiedSeats.some(
+      (s) =>
+        s.status === 'active' &&
+        s.missedTurns >= MISSES_TO_UNLOCK_KICK &&
+        getKickVoteStatus(board, s.seatIndex).count > 0,
+    );
   // Numbering runs from bottom left up the left edge and down the right.
   // Vacant seats must not move other players to the opposite side.
   const half = board.seatsPerBoard / 2;
@@ -172,11 +180,12 @@ export function GameView({
       key={seat.seatIndex}
       seat={seat}
       board={board}
+      myClientId={myClientId}
       isMe={seat.clientId === myClientId}
-      canViewerKick={isSeatedHere}
+      canViewerKick={canVoteKick}
       clockOffsetMs={clockOffsetMs}
       turnTimerSec={roomState.config.turnTimerSec}
-      onKick={si => onKickPlayer(board.boardId, si)}
+      onKick={(si, vote) => onKickPlayer(board.boardId, si, vote)}
       inDrawer={inDrawer}
       reaction={reactionFor(seat)}
     />
@@ -243,10 +252,12 @@ export function GameView({
         </div>
         <div className="match-tools">
           <button type="button" onClick={() => setPlayersOpen(true)}
-            title={anyKickable ? 'Players · missed turns' : 'Players'} aria-label="Players"
+            title={anyKickVotes ? 'Players · kick vote active' : anyKickable ? 'Players · missed turns' : 'Players'} aria-label="Players"
             className="match-players relative">
             <Users className="size-4" /> {occupiedSeats.length}
-            {anyKickable && <span className="absolute top-1 right-0 size-2 rounded-full bg-rose-400" />}
+            {(anyKickable || anyKickVotes) && (
+              <span className={`absolute top-1 right-0 size-2 rounded-full bg-rose-400${anyKickVotes ? ' animate-pulse' : ''}`} />
+            )}
           </button>
           <button type="button" onClick={() => setShowFairness(true)} title="Verify dice rolls">
             <ShieldCheck className="size-[18px]" />

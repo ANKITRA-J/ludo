@@ -206,7 +206,21 @@ button.match-turn:active { transform: scale(.985); }
 .seat-score .out { background: currentColor; opacity: 1; }
 .seat-score .home { background: #fff; border-color: white; border-radius: 2px; transform: rotate(45deg); opacity: 1; }
 .seat-status { font: 700 12px var(--font-ui); font-variant-numeric: tabular-nums; }
-.player-rail .seat-kick { display: none; }
+.player-rail .seat-kick,
+.player-rail .seat-kick-tally { display: none; }
+.seat-kick-badge {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #612036;
+  color: #fecdd3;
+  font: 700 10px/1.3 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.player-rail .seat { position: relative; }
 
 @media (min-width: 36rem) {
   .match-brand .font-display, .watch-count .watch-label { display: inline; }
@@ -288,13 +302,19 @@ button.match-turn:active { transform: scale(.985); }
   .match-header { padding-block: 12px; }
   .watch-count .watch-emoji { display: none; }
   .match-header .match-players { display: none; }
-  .player-rail .seat-kick {
+  .player-rail .seat-kick,
+  .player-rail .seat-kick-tally {
     display: flex;
     position: absolute;
     right: 8px;
     top: calc(100% + 4px);
     background: #48263a;
+    white-space: nowrap;
   }
+  .player-rail .seat-kick.is-voted {
+    background: #5b3b18;
+  }
+  .player-rail .seat-kick-badge { display: none; }
   .player-rail .seat { position: relative; }
   .match-tools { gap: 8px; }
   .watch-reaction {

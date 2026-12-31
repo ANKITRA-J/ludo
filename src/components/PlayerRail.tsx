@@ -3,17 +3,18 @@ import { Ban, WifiOff } from 'lucide-react';
 import type { BoardSeat, BoardState, ReactionMessage } from '../types/game';
 import { getSeatColor } from '../game/colors';
 import { getBoardGeometry } from '../game/boardGeometry';
-import { MISSES_TO_UNLOCK_KICK } from '../game/rules';
+import { MISSES_TO_UNLOCK_KICK, getKickVoteStatus } from '../game/rules';
 import { sfx } from '../audio/sfx';
 
 interface PlayerCardProps {
   seat: BoardSeat;
   board: BoardState;
+  myClientId: string;
   isMe: boolean;
   canViewerKick: boolean;
   clockOffsetMs: number;
   turnTimerSec: number;
-  onKick: (seatIndex: number) => void;
+  onKick: (seatIndex: number, vote: 'add' | 'remove') => void;
   inDrawer?: boolean;
   reaction?: ReactionMessage;
 }
@@ -30,15 +31,18 @@ function seatPosition(index: number, count: number) {
 }
 
 export function PlayerCard({
-  seat, board, isMe, canViewerKick, clockOffsetMs, turnTimerSec, onKick, inDrawer, reaction,
+  seat, board, myClientId, isMe, canViewerKick, clockOffsetMs, turnTimerSec, onKick, inDrawer, reaction,
 }: PlayerCardProps) {
   const [nowMs, setNowMs] = useState(Date.now);
   const color = getSeatColor(seat.colorIndex);
   const { winProgress } = getBoardGeometry(board.seatsPerBoard);
   const active = board.status === 'playing' && board.turnSeatIndex === seat.seatIndex;
   const gone = seat.status === 'kicked' || seat.status === 'left';
-  const canKick = canViewerKick && board.status === 'playing' && seat.status === 'active' &&
-    !isMe && seat.missedTurns >= MISSES_TO_UNLOCK_KICK;
+  const kickUnlocked = board.status === 'playing' && seat.status === 'active' &&
+    seat.missedTurns >= MISSES_TO_UNLOCK_KICK;
+  const voteStatus = kickUnlocked ? getKickVoteStatus(board, seat.seatIndex) : null;
+  const hasVoted = Boolean(voteStatus?.votes.includes(myClientId));
+  const canKick = Boolean(canViewerKick && kickUnlocked && !isMe && voteStatus);
 
   useEffect(() => {
     if (!active) return;
@@ -89,11 +93,53 @@ export function PlayerCard({
         </div>
       </div>
       {status && <span className={`seat-status${urgent ? ' text-rose-300' : ''}`}>{status}</span>}
-      {canKick ? (
-        <button type="button" onClick={() => onKick(seat.seatIndex)} aria-label={`Kick ${seat.name}`}
-          className="seat-kick flex gap-1 items-center text-rose-200 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 px-2 py-1.5 text-xs cursor-pointer">
-          <Ban className="size-3" /> Kick
+      {!inDrawer && voteStatus && voteStatus.count > 0 && (
+        <span className="seat-kick-badge" title={`Kick vote ${voteStatus.count}/${voteStatus.required}`}>
+          {voteStatus.count}/{voteStatus.required}
+        </span>
+      )}
+      {canKick && voteStatus ? (
+        <button
+          type="button"
+          onClick={() => onKick(seat.seatIndex, hasVoted ? 'remove' : 'add')}
+          aria-pressed={hasVoted}
+          aria-label={
+            hasVoted
+              ? `Cancel vote to kick ${seat.name} (${voteStatus.count}/${voteStatus.required})`
+              : voteStatus.required <= 1
+              ? `Kick ${seat.name}`
+              : `Vote to kick ${seat.name} (${voteStatus.count}/${voteStatus.required})`
+          }
+          title={
+            hasVoted
+              ? 'Click to cancel your kick vote'
+              : voteStatus.required <= 1
+              ? 'Kick absent player'
+              : `Needs 75% (${voteStatus.required} of ${voteStatus.totalVoters} available)`
+          }
+          className={`seat-kick${hasVoted ? ' is-voted' : ''} flex gap-1 items-center rounded-lg px-2 py-1.5 text-xs font-semibold cursor-pointer ${
+            hasVoted
+              ? 'text-amber-100 bg-amber-500/30 hover:bg-amber-500/45 border border-amber-400/40'
+              : 'text-rose-200 bg-rose-500/20 hover:bg-rose-500/35'
+          }`}
+        >
+          <Ban className="size-3 shrink-0" />
+          <span>
+            {hasVoted
+              ? `Voted ${voteStatus.count}/${voteStatus.required}`
+              : voteStatus.required <= 1
+              ? 'Kick'
+              : `Kick ${voteStatus.count}/${voteStatus.required}`}
+          </span>
         </button>
+      ) : voteStatus && voteStatus.count > 0 ? (
+        <span
+          className="seat-kick-tally flex gap-1 items-center text-rose-200/90 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-semibold"
+          title={`Kick vote in progress (${voteStatus.count}/${voteStatus.required})`}
+        >
+          <Ban className="size-3 shrink-0" />
+          {voteStatus.count}/{voteStatus.required}
+        </span>
       ) : inDrawer && seat.missedTurns > 0 && seat.status === 'active' && (
         <span className="text-xs text-amber-300">{seat.missedTurns} missed</span>
       )}

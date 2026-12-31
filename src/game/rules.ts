@@ -221,6 +221,29 @@ export function findNextActiveSeat(board: BoardState, fromSeatIndex: number): nu
   return null;
 }
 
+/** Active, currently connected seats allowed to vote to kick the given target seat. */
+export function getKickVoters(board: BoardState, targetSeatIndex: number): BoardSeat[] {
+  return board.seats.filter(
+    (s): s is BoardSeat =>
+      s !== null && s.status === 'active' && s.connected && s.seatIndex !== targetSeatIndex,
+  );
+}
+
+/** At least 75% of available active opponents (1/1 in 2P, 2/2 in 3P, 3/3 in 4P, 3/4 in 5P, 4/5 in 6P, 5/6 in 7P, 6/7 in 8P). */
+export function getKickVoteStatus(
+  board: BoardState,
+  targetSeatIndex: number,
+): { votes: string[]; count: number; required: number; totalVoters: number } {
+  const target = board.seats[targetSeatIndex];
+  const voters = getKickVoters(board, targetSeatIndex);
+  const voterIds = new Set(voters.map((v) => v.clientId));
+  const rawVotes = target?.kickVotes ?? [];
+  const votes = Array.from(new Set(rawVotes.filter((id) => voterIds.has(id))));
+  const totalVoters = voters.length;
+  const required = Math.max(1, Math.ceil(totalVoters * 0.75));
+  return { votes, count: votes.length, required, totalVoters };
+}
+
 /** Strict kick permission check: ONLY allowed if target missed >= 2 tries */
 export function canKickSeat(
   state: RoomState,
@@ -236,12 +259,12 @@ export function canKickSeat(
   if (target.status !== 'active') return { allowed: false, reason: 'Player is no longer active.' };
   if (target.clientId === actorClientId) return { allowed: false, reason: 'Cannot kick yourself.' };
 
-  // Must be an active player in the room (spectators cannot kick players)
-  const actorIsPlayer = state.boards.some((b) =>
-    b.seats.some((s) => s && s.clientId === actorClientId && s.status !== 'kicked' && s.status !== 'left'),
+  // Must be an active, connected player on this board (spectators and finished players cannot vote).
+  const actorIsPlayer = board.seats.some(
+    (s) => s !== null && s.clientId === actorClientId && s.status === 'active' && s.connected,
   );
   if (!actorIsPlayer) {
-    return { allowed: false, reason: 'Only seated players can kick absent players.' };
+    return { allowed: false, reason: 'Only available players on this board can vote to kick.' };
   }
 
   // CORE USER RULE: Kick button ONLY works after missing 2 tries!
@@ -559,7 +582,10 @@ export function moveInRoom(
   const seat = board.seats[board.turnSeatIndex];
   if (!seat || !applyTokenMoveToBoard(board, board.turnSeatIndex, tokenIndex, state.config.turnTimerSec,
     now, automatic, automatic ? board.autoPlayReason ?? 'only_move' : undefined)) return false;
-  if (!automatic) seat.missedTurns = 0;
+  if (!automatic) {
+    seat.missedTurns = 0;
+    seat.kickVotes = undefined;
+  }
   for (const capture of board.lastMove?.captured ?? []) {
     const victim = board.seats[capture.seatIndex];
     if (victim) pushChatSystem(state, `${seat.emoji} ${seat.name} sent ${victim.emoji} ${victim.name}’s piece back to base`, now);
@@ -620,6 +646,7 @@ export function applyKickToBoard(
 
   const wasTheirTurn = board.turnSeatIndex === targetSeatIndex;
   target.status = 'kicked';
+  target.kickVotes = undefined;
   target.tokens = target.tokens.map(() => -1);
   pushBoardEvent(
     board,
@@ -636,6 +663,133 @@ export function applyKickToBoard(
   return true;
 }
 
+/** Drop invalid/departed voters and execute any kick vote that now satisfies majority. */
+export function pruneKickVotes(
+  board: BoardState,
+  turnTimerSec: number,
+  now: number,
+): Array<{ seat: BoardSeat; count: number; required: number }> {
+  const kicked: Array<{ seat: BoardSeat; count: number; required: number }> = [];
+  if (board.status !== 'playing') {
+    for (const s of board.seats) {
+      if (s?.kickVotes) s.kickVotes = undefined;
+    }
+    return kicked;
+  }
+
+  let progressed = true;
+  while (progressed && board.status === 'playing') {
+    progressed = false;
+    for (const seat of board.seats) {
+      if (!seat) continue;
+      if (seat.status !== 'active' || seat.missedTurns < MISSES_TO_UNLOCK_KICK) {
+        if (seat.kickVotes) seat.kickVotes = undefined;
+        continue;
+      }
+      if (!seat.kickVotes?.length) continue;
+      const status = getKickVoteStatus(board, seat.seatIndex);
+      seat.kickVotes = status.votes.length ? status.votes : undefined;
+      if (status.count >= status.required) {
+        if (applyKickToBoard(board, seat.seatIndex, `vote (${status.count}/${status.required})`, turnTimerSec, now)) {
+          kicked.push({ seat, count: status.count, required: status.required });
+          progressed = true;
+          break;
+        }
+      }
+    }
+  }
+  return kicked;
+}
+
+/** Register or withdraw a vote to kick an absent seat; kicks once majority agrees. */
+export function applyKickVoteToBoard(
+  board: BoardState,
+  targetSeatIndex: number,
+  actorClientId: string,
+  actorName: string,
+  vote: 'add' | 'remove',
+  turnTimerSec: number,
+  now: number,
+): {
+  changed: boolean;
+  kicked: boolean;
+  withdrew: boolean;
+  count: number;
+  required: number;
+  cascadeKicked: Array<{ seat: BoardSeat; count: number; required: number }>;
+} {
+  const target = board.seats[targetSeatIndex];
+  const empty = { changed: false, kicked: false, withdrew: false, count: 0, required: 1, cascadeKicked: [] };
+  if (!target || target.status !== 'active') return empty;
+  if (target.missedTurns < MISSES_TO_UNLOCK_KICK) return empty;
+  const voters = getKickVoters(board, targetSeatIndex);
+  if (!voters.some((v) => v.clientId === actorClientId)) return empty;
+
+  const before = getKickVoteStatus(board, targetSeatIndex);
+  const alreadyVoted = before.votes.includes(actorClientId);
+
+  if (vote === 'remove') {
+    if (!alreadyVoted) return { ...empty, count: before.count, required: before.required };
+    const nextVotes = before.votes.filter((id) => id !== actorClientId);
+    target.kickVotes = nextVotes.length ? nextVotes : undefined;
+    pushBoardEvent(
+      board,
+      `${actorName} cancelled kick vote for ${target.emoji} ${target.name} (${nextVotes.length}/${before.required})`,
+      'info',
+      now,
+      targetSeatIndex,
+    );
+    return {
+      changed: true,
+      kicked: false,
+      withdrew: true,
+      count: nextVotes.length,
+      required: before.required,
+      cascadeKicked: [],
+    };
+  }
+
+  if (alreadyVoted) return { ...empty, count: before.count, required: before.required };
+  const nextVotes = [...before.votes, actorClientId];
+  target.kickVotes = nextVotes;
+
+  if (nextVotes.length >= before.required) {
+    const ok = applyKickToBoard(
+      board,
+      targetSeatIndex,
+      `vote (${nextVotes.length}/${before.required})`,
+      turnTimerSec,
+      now,
+    );
+    if (!ok) return empty;
+    const cascadeKicked = pruneKickVotes(board, turnTimerSec, now);
+    return {
+      changed: true,
+      kicked: true,
+      withdrew: false,
+      count: nextVotes.length,
+      required: before.required,
+      cascadeKicked,
+    };
+  }
+
+  pushBoardEvent(
+    board,
+    `${actorName} voted to kick ${target.emoji} ${target.name} (${nextVotes.length}/${before.required})`,
+    'warn',
+    now,
+    targetSeatIndex,
+  );
+  return {
+    changed: true,
+    kicked: false,
+    withdrew: false,
+    count: nextVotes.length,
+    required: before.required,
+    cascadeKicked: [],
+  };
+}
+
 /** Cleanly remove a player who voluntarily left mid-match or stayed disconnected past the grace window */
 export function applyPlayerLeaveToBoard(
   board: BoardState,
@@ -649,6 +803,7 @@ export function applyPlayerLeaveToBoard(
 
   const wasTheirTurn = board.turnSeatIndex === seatIndex;
   target.status = 'left';
+  target.kickVotes = undefined;
   target.connected = false;
   target.tokens = target.tokens.map(() => -1);
   const msg =

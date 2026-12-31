@@ -7,7 +7,7 @@ import {
   MAX_FAIRNESS_LOG,
   advanceTurn,
   applyDiceRollToBoard,
-  applyKickToBoard,
+  applyKickVoteToBoard,
   applyPlayerLeaveToBoard,
   moveInRoom,
   applyTurnTimeoutToBoard,
@@ -16,6 +16,7 @@ import {
   createEmptyBoard,
   createSeat,
   defaultPlayerName,
+  pruneKickVotes,
   pushBoardEvent,
   pushChatSystem,
   rollAssist,
@@ -48,7 +49,11 @@ export function cloneState(s: RoomState): RoomState {
     spectators: s.spectators.map(sp => ({ ...sp })),
     boards: s.boards.map(board => ({
       ...board,
-      seats: board.seats.map(seat => seat && ({ ...seat, tokens: seat.tokens.slice() })),
+      seats: board.seats.map(seat => seat && ({
+        ...seat,
+        tokens: seat.tokens.slice(),
+        ...(seat.kickVotes ? { kickVotes: seat.kickVotes.slice() } : {}),
+      })),
       events: board.events.slice(),
       fairnessLog: board.fairnessLog.slice(),
       finishOrder: board.finishOrder.slice(),
@@ -93,6 +98,9 @@ export function applyRoomDeadlines(roomState: RoomState, now: number): RoomState
     const seat = board.seats[board.turnSeatIndex];
     if (board.autoPlayPendingAtMs !== null && board.autoPlayTokenIndex !== null && now >= board.autoPlayPendingAtMs) {
       moveInRoom(next, board, board.autoPlayTokenIndex, now, true);
+      for (const extra of pruneKickVotes(board, seconds, now)) {
+        pushChatSystem(next, `${extra.seat.emoji} ${extra.seat.name} was kicked (vote ${extra.count}/${extra.required})`, now);
+      }
     } else if (board.noMovePassAtMs !== null && now >= board.noMovePassAtMs) {
       advanceTurn(board, seconds, now);
     } else if (now >= board.turnDeadlineMs && applyTurnTimeoutToBoard(board, seconds, now)) {
@@ -100,6 +108,9 @@ export function applyRoomDeadlines(roomState: RoomState, now: number): RoomState
           seat.missedTurns >= DISCONNECT_AUTO_REMOVE_MISSES) {
         applyPlayerLeaveToBoard(board, seat.seatIndex, 'disconnected', seconds, now);
         pushChatSystem(next, `${seat.emoji} ${seat.name} removed (connection lost)`, now);
+        for (const extra of pruneKickVotes(board, seconds, now)) {
+          pushChatSystem(next, `${extra.seat.emoji} ${extra.seat.name} was kicked (vote ${extra.count}/${extra.required})`, now);
+        }
       }
     }
   }
@@ -164,6 +175,9 @@ export async function processRoomAction(action: ClientAction, ctx: RoomAuthority
           applyPlayerLeaveToBoard(b, found.seat.seatIndex, 'left', next.config.turnTimerSec, now);
           pushChatSystem(next, `${found.seat.emoji} ${found.seat.name} left the match`, now);
           ctx.notice(`${found.seat.emoji} ${found.seat.name} left the match`, 'warn');
+          for (const extra of pruneKickVotes(b, next.config.turnTimerSec, now)) {
+            pushChatSystem(next, `${extra.seat.emoji} ${extra.seat.name} was kicked (vote ${extra.count}/${extra.required})`, now);
+          }
           checkRoomCompletion(next);
         } else if (found.seat.connected) {
           found.seat.connected = false;
@@ -518,8 +532,9 @@ export async function processRoomAction(action: ClientAction, ctx: RoomAuthority
         const ns = nb.seats[nb.turnSeatIndex];
         if (!ns || ns.clientId !== action.clientId) return;
 
-        // Player acted manually -> reset consecutive missed tries!
+        // Player acted manually -> reset consecutive missed tries and clear any kick votes!
         ns.missedTurns = 0;
+        ns.kickVotes = undefined;
 
         nb.fairnessLog.push({
           boardId: action.boardId,
@@ -567,6 +582,9 @@ export async function processRoomAction(action: ClientAction, ctx: RoomAuthority
       const board = next.boards[action.boardId];
       if (now >= board.turnDeadlineMs) return;
       if (!moveInRoom(next, board, action.tokenIndex, now, false)) return;
+      for (const extra of pruneKickVotes(board, next.config.turnTimerSec, now)) {
+        pushChatSystem(next, `${extra.seat.emoji} ${extra.seat.name} was kicked (vote ${extra.count}/${extra.required})`, now);
+      }
       checkRoomCompletion(next);
       ctx.commit(next);
       return;
@@ -589,18 +607,40 @@ export async function processRoomAction(action: ClientAction, ctx: RoomAuthority
 
       const next = cloneState(current);
       const nb = next.boards[action.boardId];
-      const actorSeat = findPlayerSeat(next, action.clientId)?.seat;
-      const ok = applyKickToBoard(
+      const actorSeat = nb.seats.find((s) => s && s.clientId === action.clientId);
+      const targetSeat = nb.seats[action.targetSeatIndex];
+      if (!actorSeat || !targetSeat) return;
+      const result = applyKickVoteToBoard(
         nb,
         action.targetSeatIndex,
-        actorSeat?.name ?? defaultPlayerName(actorSeat?.seatIndex ?? 0),
+        action.clientId,
+        actorSeat.name,
+        action.vote ?? 'add',
         next.config.turnTimerSec,
         now,
       );
-      if (!ok) return;
-      const kickedSeat = nb.seats[action.targetSeatIndex];
-      if (kickedSeat) {
-        pushChatSystem(next, `${kickedSeat.emoji} ${kickedSeat.name} was kicked`, now);
+      if (!result.changed) return;
+      if (result.kicked) {
+        pushChatSystem(
+          next,
+          `${targetSeat.emoji} ${targetSeat.name} was kicked (vote ${result.count}/${result.required})`,
+          now,
+        );
+        for (const extra of result.cascadeKicked) {
+          pushChatSystem(next, `${extra.seat.emoji} ${extra.seat.name} was kicked (vote ${extra.count}/${extra.required})`, now);
+        }
+      } else if (result.withdrew) {
+        pushChatSystem(
+          next,
+          `${actorSeat.emoji} ${actorSeat.name} cancelled kick vote for ${targetSeat.emoji} ${targetSeat.name} (${result.count}/${result.required})`,
+          now,
+        );
+      } else {
+        pushChatSystem(
+          next,
+          `${actorSeat.emoji} ${actorSeat.name} voted to kick ${targetSeat.emoji} ${targetSeat.name} (${result.count}/${result.required})`,
+          now,
+        );
       }
       checkRoomCompletion(next);
       ctx.commit(next);
@@ -626,6 +666,7 @@ export async function processRoomAction(action: ClientAction, ctx: RoomAuthority
             ...s,
             tokens: Array.from({ length: b.tokensPerPlayer }, () => -1),
             missedTurns: 0,
+            kickVotes: undefined,
             totalMissed: 0,
             status: 'active' as const,
             finishRank: null,
