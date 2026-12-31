@@ -51,7 +51,7 @@ export function ReactionsBar({ onSend }: ReactionsBarProps) {
 export function ReactionBubble({ reaction, colorIndex }: { reaction: ReactionMessage; colorIndex?: number }) {
   const color = colorIndex === undefined ? '#c4d2fa' : getSeatColor(colorIndex).light;
   return (
-    <div className="reaction-bubble pointer-events-none flex items-center gap-2 max-w-full rounded-full pl-2 pr-3 py-1 bg-[#10172e] border"
+    <div className="reaction-bubble pointer-events-none flex items-center gap-2 max-w-full rounded-full pl-2 pr-3 py-1 bg-[#1b1d22] border"
       data-reaction={reaction.senderClientId} style={{ borderColor: color + '88', color }}>
       <span className="text-2xl leading-tight">{reaction.emoji}</span>
       <span className="truncate text-xs font-semibold">{reaction.senderName}</span>

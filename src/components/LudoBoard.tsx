@@ -78,9 +78,13 @@ export function LudoBoard({
   const activeSeat = board.seats[board.turnSeatIndex];
   const activeColor = getSeatColor(activeSeat?.colorIndex ?? 0);
 
-  // Center 3D Dice Arena dimensions scaled accurately for 2P/4P vs 6P vs 8P!
+  const vpPad = !geom.isClassicSquare && geom.outerRimRadius ? Math.ceil(geom.outerRimRadius + 9) : geom.viewBoxSize / 2;
+  const vbMin = geom.center.x - vpPad;
+  const vb = vpPad * 2;
+
+  // Center 3D Dice Arena dimensions scaled accurately to the active viewport crop!
   const arenaR = geom.seatsPerBoard === 8 ? 86 : geom.seatsPerBoard === 6 ? 72 : 54;
-  const arenaDiameterPct = ((arenaR * 2) / geom.viewBoxSize) * 100;
+  const arenaDiameterPct = ((arenaR * 2) / vb) * 100;
   const arenaRingCirc = 2 * Math.PI * (arenaR + 5);
 
   useLayoutEffect(() => {
@@ -143,10 +147,10 @@ export function LudoBoard({
     [isMyTurnToMove, board.legalMoves],
   );
 
-  // Keep the die inside its arena, including on narrow phones.
+  const framePadding = geom.isClassicSquare ? 8 : 6;
   const resolvedSide = boardSidePx ?? 520;
-  const arenaPx = Math.max(26, Math.round((resolvedSide - 16) * (arenaDiameterPct / 100)));
-  const cubePx = Math.round(arenaPx * (geom.isClassicSquare ? 0.64 : 0.54));
+  const arenaPx = Math.max(26, Math.round((resolvedSide - framePadding) * (arenaDiameterPct / 100)));
+  const cubePx = Math.round(arenaPx * (geom.isClassicSquare ? 0.64 : 0.56));
 
   const forcedMove = board.autoPlayPendingAtMs !== null && board.legalMoves.length === 1;
   const diceLabel =
@@ -177,29 +181,35 @@ export function LudoBoard({
     return [...positions].sort((a, b) => priority(a) - priority(b));
   }, [positions, board.turnSeatIndex, board.lastMove, legalSet]);
 
-  const vb = geom.viewBoxSize;
+  const isRadial = !geom.isClassicSquare;
 
   return (
     <div ref={boardHostRef} className="w-full h-full flex items-center justify-center min-w-0 min-h-0">
       <div
-        className="relative aspect-square select-none flex items-center justify-center rounded-[1.6rem] p-2 neon-frame"
+        className={`relative aspect-square select-none flex items-center justify-center board-frame ${
+          isRadial ? 'rounded-full p-[3px] sm:p-1.5' : 'rounded-[1.25rem] sm:rounded-[1.5rem] p-1 sm:p-1.5'
+        }`}
         style={
           boardSidePx
             ? { width: `${boardSidePx}px`, height: `${boardSidePx}px` }
             : { width: 'min(100%, 100%)', aspectRatio: '1 / 1' }
         }
       >
-      {/* Inlaid matte slate-obsidian board surface */}
-      <div className="relative aspect-square w-full h-full rounded-[1.2rem] overflow-hidden bg-[#0b1022] board-inlay">
+      {/* Calm matte charcoal board surface */}
+      <div
+        className={`relative aspect-square w-full h-full overflow-hidden bg-[#14161a] board-inlay ${
+          isRadial ? 'rounded-full' : 'rounded-[1rem] sm:rounded-[1.2rem]'
+        }`}
+      >
         <svg
-          viewBox={`0 0 ${vb} ${vb}`}
+          viewBox={`${vbMin} ${vbMin} ${vb} ${vb}`}
           className="w-full h-full block"
           role="group"
           aria-label={`${board.seatsPerBoard}-player Ludo board`}
         >
           <BoardBase geom={geom} boardId={board.boardId} />
 
-          {/* Sculpted Enamel Home Yards */}
+          {/* Calm tinted Home Yards — only the active turn lights up */}
           {geom.yards.map((yard) => {
             const seat = board.seats[yard.seatIndex];
             const color = getSeatColor(yard.colorIndex);
@@ -208,7 +218,7 @@ export function LudoBoard({
             const isKicked = seat?.status === 'kicked' || seat?.status === 'left';
 
             return (
-              <g className="home-yard" key={`yard-${yard.seatIndex}`} opacity={isEmpty || isKicked ? 0.66 : 1}>
+              <g className="home-yard" key={`yard-${yard.seatIndex}`} opacity={isEmpty || isKicked ? 0.55 : 1}>
                 {yard.innerBox ? (
                   <>
                     <rect
@@ -219,32 +229,35 @@ export function LudoBoard({
                       fill={`url(#enamel-${board.boardId}-${yard.seatIndex})`}
                     />
                     <rect
-                      x={yard.polygon[0].x + 4}
-                      y={yard.polygon[0].y + 4}
-                      width="352" height="352" rx="6" fill="none"
-                      stroke={color.primary} strokeWidth="3" opacity={isActive ? 1 : 0.55}
+                      x={yard.polygon[0].x + 3}
+                      y={yard.polygon[0].y + 3}
+                      width="354" height="354" rx="4" fill="none"
+                      stroke={isActive ? color.light : color.primary}
+                      strokeWidth={isActive ? 4 : 1.5}
+                      opacity={isActive ? 0.85 : 0.28}
                     />
-                    {/* Recessed dark obsidian velvet well card */}
+                    {/* Recessed dark charcoal pedestal well */}
                     <rect
                       x={yard.innerBox.x}
                       y={yard.innerBox.y}
                       width={yard.innerBox.size}
                       height={yard.innerBox.size}
                       rx={yard.innerBox.rx + 4}
-                      fill="#090e20"
-                      stroke={color.primary}
-                      strokeWidth="3"
+                      fill="#121418"
+                      stroke={isActive ? color.light : color.primary}
+                      strokeWidth={isActive ? 3.2 : 1.6}
+                      strokeOpacity={isActive ? 0.9 : 0.4}
                     />
                     <rect
-                      x={yard.innerBox.x - 10}
-                      y={yard.innerBox.y - 10}
-                      width={yard.innerBox.size + 20}
-                      height={yard.innerBox.size + 20}
-                      rx={yard.innerBox.rx + 12}
+                      x={yard.innerBox.x - 8}
+                      y={yard.innerBox.y - 8}
+                      width={yard.innerBox.size + 16}
+                      height={yard.innerBox.size + 16}
+                      rx={yard.innerBox.rx + 10}
                       fill="none"
                       stroke={color.light}
-                      strokeWidth="7"
-                      opacity={isActive ? 0.95 : 0}
+                      strokeWidth="4.5"
+                      opacity={isActive ? 0.65 : 0}
                     />
                   </>
                 ) : (
@@ -252,17 +265,18 @@ export function LudoBoard({
                     <path
                       d={yard.pathD ?? ''}
                       fill={`url(#enamel-${board.boardId}-${yard.seatIndex})`}
-                      stroke={isActive ? color.light : 'rgba(255,255,255,0.16)'}
-                      strokeWidth={isActive ? 6 : 1.8}
+                      stroke={isActive ? color.light : 'rgba(255,255,255,0.09)'}
+                      strokeWidth={isActive ? 4.5 : 1.4}
                       strokeLinejoin="round"
                     />
                     <circle
                       cx={yard.center.x}
                       cy={yard.center.y}
                       r={yard.radius}
-                      fill="#090e20"
+                      fill="#121418"
                       stroke={isActive ? color.light : color.primary}
-                      strokeWidth={isActive ? 3.5 : 2.2}
+                      strokeWidth={isActive ? 3.2 : 1.5}
+                      strokeOpacity={isActive ? 0.9 : 0.42}
                     />
                   </>
                 )}
@@ -273,19 +287,19 @@ export function LudoBoard({
                     <circle
                       cx={slot.x}
                       cy={slot.y}
-                      r={geom.yardTokenRadius + (geom.seatsPerBoard === 8 ? 4.5 : 7)}
+                      r={geom.yardTokenRadius + (geom.seatsPerBoard === 8 ? 4 : 6.5)}
                       fill={`url(#well-nest-${board.boardId}-${yard.seatIndex})`}
-                      stroke={color.light}
-                      strokeWidth="1.6"
-                      strokeOpacity="0.45"
+                      stroke={color.primary}
+                      strokeWidth="1.2"
+                      strokeOpacity="0.32"
                     />
                     <circle
                       cx={slot.x}
                       cy={slot.y}
-                      r={geom.yardTokenRadius + 1.5}
+                      r={geom.yardTokenRadius + 1.2}
                       fill="none"
-                      stroke="rgba(255,255,255,0.16)"
-                      strokeWidth="1.2"
+                      stroke="rgba(255,255,255,0.09)"
+                      strokeWidth="1"
                     />
                   </g>
                 ))}
@@ -384,9 +398,9 @@ export function LudoBoard({
                 )}
                 <circle
                   r={r}
-                  fill="#11182e"
-                  stroke={isActive ? '#fff8db' : col.light}
-                  strokeWidth={2.5}
+                  fill="#191b20"
+                  stroke={isActive ? '#e8e4dc' : col.primary}
+                  strokeWidth={isActive ? 2.5 : 1.8}
                   opacity={seat.status === 'kicked' ? 0.45 : 1}
                 />
                 <text
@@ -461,16 +475,15 @@ export function LudoBoard({
                   if (el) tokenElsRef.current.set(tok.key, el);
                   else tokenElsRef.current.delete(tok.key);
                 }}>
-                  <ellipse cy={r * 0.55} rx={r * 0.98} ry={r * 0.66} fill="#000" opacity=".56" />
-                  <circle r={r * 1.4} fill={`url(#halo-${board.boardId}-${tok.seatIndex})`} />
+                  <ellipse cy={r * 0.6} rx={r * 0.94} ry={r * 0.58} fill="#000" opacity=".52" />
                   {isLegal && !forcedMove && (
                     <circle
                       cx="0"
                       cy="0"
                       r={r + 8}
                       fill="none"
-                      stroke="#fff7a0"
-                      strokeWidth="4.5"
+                      stroke="#f0df99"
+                      strokeWidth="3.8"
                       className="animate-token-ring"
                     />
                   )}
@@ -482,39 +495,40 @@ export function LudoBoard({
                       r={r + 7}
                       fill="none"
                       stroke={col.light}
-                      strokeWidth="4"
+                      strokeWidth="3.5"
                       strokeDasharray="6 4"
                     />
                   )}
 
                   {/* Pawn base skirt */}
-                  <circle cx="0" cy="2.8" r={r} fill={col.dark} />
+                  <circle cx="0" cy="2.6" r={r} fill={col.dark} />
 
-                  {/* Porcelain rim collar */}
+                  {/* Subtle satin collar */}
                   <circle
                     cx="0"
                     cy="0"
                     r={r}
-                    fill="#ffffff"
-                    stroke={isLegal && !forcedMove ? '#fff7a0' : '#06091c'}
-                    strokeWidth={isLegal && !forcedMove ? 3.5 : 1.5}
+                    fill="#ece9e4"
+                    fillOpacity="0.92"
+                    stroke={isLegal && !forcedMove ? '#f0df99' : '#0f1013'}
+                    strokeWidth={isLegal && !forcedMove ? 3 : 1.4}
                   />
 
-                  {/* Glossy domed enamel body */}
-                  <circle cx="0" cy="-0.5" r={r - 2.8} fill={`url(#pawn-dome-${board.boardId}-${tok.seatIndex})`} />
+                  {/* Smooth satin domed body */}
+                  <circle cx="0" cy="-0.5" r={r - 2.6} fill={`url(#pawn-dome-${board.boardId}-${tok.seatIndex})`} />
 
-                  {/* Carved ivory crown button */}
-                  <circle cx="0" cy="-1" r={r * 0.38} fill={col.dark} opacity="0.28" />
-                  <circle cx="0" cy="-1.8" r={r * 0.25} fill="#ffffff" opacity="0.92" />
+                  {/* Subtle center crown button */}
+                  <circle cx="0" cy="-1" r={r * 0.36} fill={col.dark} opacity="0.28" />
+                  <circle cx="0" cy="-1.6" r={r * 0.22} fill="#f7f4ef" opacity="0.88" />
 
-                  {/* Crisp crescent specular gleam */}
+                  {/* Soft crescent specular gleam */}
                   <ellipse
-                    cx={-r * 0.28}
-                    cy={-r * 0.32}
-                    rx={r * 0.28}
-                    ry={r * 0.13}
+                    cx={-r * 0.26}
+                    cy={-r * 0.3}
+                    rx={r * 0.24}
+                    ry={r * 0.11}
                     fill="#ffffff"
-                    opacity="0.7"
+                    opacity="0.52"
                     transform="rotate(-30)"
                   />
 

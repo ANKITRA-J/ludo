@@ -53,7 +53,7 @@ export function FairnessModal({ board, mode, dieSpinning, onClose }: FairnessMod
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[28px] border border-white/10 bg-[#0f162b] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-[28px] border border-white/10 bg-[#181a1f] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">

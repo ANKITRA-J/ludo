@@ -240,7 +240,7 @@ function renderDieFrame(
       ctx.transform(ax, ay, bx, by, sx, sy);
       ctx.beginPath();
       ctx.arc(0, 0, pr, 0, Math.PI * 2);
-      ctx.fillStyle = isOne ? '#DC2626' : '#18191d';
+      ctx.fillStyle = isOne ? '#b94a55' : '#23252a';
       ctx.fill();
       ctx.beginPath();
       ctx.arc(-pr * 0.24, -pr * 0.24, pr * 0.24, 0, Math.PI * 2);
@@ -369,8 +369,8 @@ export function Dice3D({
         <span
           className="dice-label absolute -bottom-[6%] px-2 py-[2px] rounded-full text-[9px] sm:text-[10px] font-bold tracking-[0.07em] uppercase leading-none whitespace-nowrap pointer-events-none border border-white/15"
           style={{
-            backgroundColor: canRoll ? accentColor : 'rgba(22,24,30,0.94)',
-            color: canRoll ? '#060d19' : '#ffffff',
+            backgroundColor: canRoll ? accentColor : 'rgba(24,26,30,0.94)',
+            color: canRoll ? '#121316' : '#f0f0f2',
             boxShadow: '0 3px 10px rgba(0,0,0,0.55)',
           }}
         >

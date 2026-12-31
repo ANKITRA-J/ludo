@@ -21,8 +21,8 @@
     padding: 0;
     overflow: hidden;
     font-family: var(--font-ui);
-    color: #f5f5f7;
-    background-color: #070a15;
+    color: #f0f0f2;
+    background-color: #101114;
   }
 }
 
@@ -31,43 +31,42 @@
   letter-spacing: -0.025em;
 }
 
-/* Deep Apple Pro Obsidian studio backdrop with subtle overhead spotlight */
+/* Calm neutral charcoal studio backdrop (no electric blue glow) */
 .studio-canvas {
   background:
-    radial-gradient(ellipse 68% 58% at 50% 40%, #172342 0%, #0c1125 54%, #060913 100%),
-    #070a15;
+    radial-gradient(ellipse 72% 58% at 50% 42%, #1b1d22 0%, #121316 58%, #0d0e11 100%),
+    #101114;
 }
 
-/* Smoked titanium frosted vibrancy panels */
+/* Smoked graphite panels */
 .apple-glass {
-  background: rgba(15, 22, 43, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(24, 26, 30, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
-    0 28px 64px -20px rgba(0, 0, 0, 0.78),
-    0 2px 10px -2px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 24px 56px -20px rgba(0, 0, 0, 0.72),
+    0 2px 10px -2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .apple-pill {
-  background: rgba(19, 28, 52, 0.94);
-  border: 1px solid rgba(154, 187, 255, 0.16);
+  background: rgba(28, 30, 35, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.085);
   box-shadow:
-    0 8px 22px -6px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(154, 187, 255, 0.16);
+    0 4px 14px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .apple-primary-btn {
-  background: linear-gradient(110deg, #6effc3, #53e1ff);
-  color: #111113;
+  background: linear-gradient(180deg, #f3f3f5, #dcdce1);
+  color: #121316;
   box-shadow:
-    0 12px 28px -10px rgba(0, 237, 208, 0.30),
-    0 4px 14px -4px rgba(0, 0, 0, 0.65),
+    0 8px 22px -10px rgba(0, 0, 0, 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, filter 140ms ease;
 }
 
 .apple-primary-btn:hover:not(:disabled) {
-  filter: brightness(1.04);
+  filter: brightness(1.03);
   transform: translateY(-0.5px);
 }
 
@@ -80,14 +79,17 @@
   cursor: not-allowed;
 }
 
-.neon-frame {
-  background: linear-gradient(145deg, #344363, #121c37 40%, #090e21);
-  box-shadow: 0 20px 50px -10px #01030cbd, 0 0 0 1px #95bfff4a,
-    inset 0 1px 1px #e0f7ff54, inset 0 -3px 6px #01040f80;
+/* Calm anodized matte frame (no neon blue halo) */
+.board-frame {
+  background: linear-gradient(160deg, #272a30, #191b1f 55%, #131518);
+  box-shadow:
+    0 18px 42px -14px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .board-inlay {
-  box-shadow: 0 0 0 1.5px #90c7ff4a, 0 0 16px #3667ff33;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -132,28 +134,28 @@
 }
 
 @keyframes shockwave-ring {
-  0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.95; }
-  100% { transform: translate(-50%, -50%) scale(1.85); opacity: 0; }
+  0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.9; }
+  100% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
 }
 
 @keyframes center-arena-pulse {
-  0%, 100% { transform: scale(1); opacity: 0.72; }
-  50% { transform: scale(1.09); opacity: 0.14; }
+  0%, 100% { transform: scale(1); opacity: 0.58; }
+  50% { transform: scale(1.08); opacity: 0.14; }
 }
 
 .animate-arena-pulse {
-  animation: center-arena-pulse 1.55s ease-in-out infinite;
+  animation: center-arena-pulse 1.65s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 
 @keyframes token-selectable {
-  0%, 100% { transform: scale(1); opacity: 0.96; }
-  50% { transform: scale(1.13); opacity: 0.45; }
+  0%, 100% { transform: scale(1); opacity: 0.94; }
+  50% { transform: scale(1.12); opacity: 0.45; }
 }
 
 .animate-token-ring {
-  animation: token-selectable 1.15s ease-in-out infinite;
+  animation: token-selectable 1.2s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -191,16 +193,22 @@
   border-radius: 999px;
 }
 
-/* A tall phone can show every seated player without covering the track. */
-@media (width < 640px) and (max-aspect-ratio: 3/5) and (min-height: 680px) {
-  .mobile-seats {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    max-height: calc(100dvh - 100vw - 116px);
-    overflow-y: auto;
-    scrollbar-width: thin;
-  }
-  .mobile-seats > :only-child { grid-column: span 2; }
+/* Compact mobile player strip — keeps ALL players visible in ~40–84px so the board stays huge */
+.mobile-seats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.mobile-seats[data-seats="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mobile-seats[data-seats="5"],
+.mobile-seats[data-seats="6"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mobile-seats[data-seats="7"],
+.mobile-seats[data-seats="8"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .token-node, button { touch-action: manipulation; }
@@ -212,5 +220,5 @@
 /* Native dark select option styling */
 select option {
   background-color: #1c1e24;
-  color: #f5f5f7;
+  color: #f0f0f2;
 }

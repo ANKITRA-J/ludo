@@ -240,7 +240,7 @@ export function GameView({
   return (
     <div className="studio-canvas h-dvh w-full flex flex-col overflow-hidden relative">
       {/* Minimal frosted dark top bar */}
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 shrink-0 z-20">
+      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-5 py-1.5 sm:py-2 shrink-0 z-20">
         <div className="flex items-center gap-2 min-w-0">
           <div className="w-7 h-7 rounded-[9px] bg-white/[0.09] border border-white/[0.14] flex items-center justify-center shrink-0">
             <Crown className="w-3.5 h-3.5 text-[#f5b942]" />
@@ -328,9 +328,9 @@ export function GameView({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex flex-col justify-center lg:flex-row items-stretch gap-3 lg:gap-4 px-2.5 sm:px-4 pb-2.5 max-w-[1520px] w-full mx-auto relative z-10">
-        {/* Mobile compact player strip */}
-        <div className="mobile-seats flex lg:hidden gap-2 overflow-x-auto slim-scroll py-1 px-0.5 shrink-0">
+      <div className="flex-1 min-h-0 flex flex-col justify-between lg:justify-center lg:flex-row items-stretch gap-1.5 lg:gap-4 px-1.5 sm:px-4 pb-2 max-w-[1520px] w-full mx-auto relative z-10">
+        {/* Compact mobile player strip (all seats visible in minimal vertical space) */}
+        <div className="mobile-seats lg:hidden shrink-0 px-0.5" data-seats={occupiedSeats.length}>
           {occupiedSeats.map((seat) => (
             <PlayerCard
               key={seat.seatIndex}
@@ -350,8 +350,8 @@ export function GameView({
 
         {rail(leftSeats, true)}
 
-        {/* Center Hero Board */}
-        <main className="h-[calc(100vw-20px)] lg:h-auto lg:flex-1 min-h-0 min-w-0 flex items-center justify-center">
+        {/* Center Hero Board — fills maximum square width/height on mobile */}
+        <main className="flex-1 min-h-0 min-w-0 flex items-center justify-center">
           <div className="w-full h-full lg:max-h-[calc(100dvh-76px)] flex items-center justify-center">
             <LudoBoard
               key={`${roomState.matchNumber}:${board.boardId}`}
@@ -379,19 +379,19 @@ export function GameView({
           />
         </aside>
 
-        <div className="flex lg:hidden items-center gap-3 px-1 shrink-0">
+        <div className="flex lg:hidden items-center gap-2 px-0.5 shrink-0">
           {isMyTurnToRoll ? (
             <button
               type="button"
               onClick={requestRoll}
               disabled={requestingRoll}
-              className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl text-sm font-bold text-[#070c1b] active:scale-[.98] transition-transform"
-              style={{ backgroundColor: activeColor.light, boxShadow: `0 4px 24px -6px ${activeColor.glow}` }}
+              className="flex-1 flex items-center justify-center gap-2 h-10 rounded-2xl text-sm font-bold text-[#141518] active:scale-[.98] transition-transform"
+              style={{ backgroundColor: activeColor.light }}
             >
-              <Dices className="w-5 h-5" /> {requestingRoll ? 'Rolling…' : 'Roll dice'}
+              <Dices className="w-4.5 h-4.5" /> {requestingRoll ? 'Rolling…' : 'Roll dice'}
             </button>
           ) : (
-            <div role="status" className="relative overflow-hidden flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
+            <div role="status" className="relative overflow-hidden flex-1 h-10 leading-[38px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
               style={{ color: activeColor.light, borderColor: activeColor.glow }}>
               {statusText}{progress}
             </div>

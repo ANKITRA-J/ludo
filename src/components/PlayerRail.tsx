@@ -93,24 +93,153 @@ export function PlayerCard({
 
   const isGone = seat.status === 'kicked' || seat.status === 'left';
 
+  if (compact) {
+    return (
+      <div
+        ref={card}
+        className={`relative rounded-xl px-1.5 py-1 transition-colors duration-150 min-w-0 ${
+          isGone
+            ? 'bg-white/[0.025] border border-white/[0.05] opacity-40'
+            : isActive
+            ? 'bg-[#202329] border'
+            : 'bg-[#1a1c21]/90 border border-white/[0.06]'
+        }`}
+        style={
+          isActive && seat.status === 'active'
+            ? {
+                backgroundImage: `linear-gradient(110deg, ${color.soft}, transparent 78%)`,
+                borderColor: color.primary + 'aa',
+              }
+            : undefined
+        }
+      >
+        <div className="flex items-center gap-1 min-w-0">
+          <div className="relative w-6 h-6 shrink-0 flex items-center justify-center">
+            <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 40 40">
+              <circle cx="20" cy="20" r={ringR} fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="3.5" />
+              {isActive && (
+                <circle
+                  cx="20"
+                  cy="20"
+                  r={ringR}
+                  fill="none"
+                  stroke={ringColor}
+                  strokeWidth="3.8"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCirc}
+                  strokeDashoffset={ringCirc * (1 - ratio)}
+                  className="transition-[stroke-dashoffset] duration-300 ease-linear"
+                />
+              )}
+            </svg>
+            <div
+              className="w-[18px] h-[18px] rounded-full flex items-center justify-center text-[11px] leading-none"
+              style={{ backgroundColor: color.soft }}
+            >
+              {seat.status === 'kicked' ? '🚫' : seat.status === 'left' ? '🚪' : seat.emoji}
+            </div>
+            {reaction && (
+              <span key={reaction.id} className="reaction-bubble absolute inset-0 rounded-full bg-[#1a1c21] grid place-items-center text-base"
+                data-reaction={seat.clientId}>{reaction.emoji}</span>
+            )}
+            {!seat.connected && seat.status === 'active' && (
+              <span
+                title="Reconnecting"
+                className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 border border-[#14161b] flex items-center justify-center"
+              >
+                <WifiOff className="w-1.5 h-1.5 text-black" />
+              </span>
+            )}
+          </div>
+
+          <span className="font-semibold text-[11px] text-[#ededef] truncate flex-1 leading-none">
+            {seat.name}
+          </span>
+
+          {seat.status === 'finished' ? (
+            <span className="text-[9px] font-bold text-amber-300/90 shrink-0">#{seat.finishRank}</span>
+          ) : seat.status === 'kicked' ? (
+            <span className="text-[9px] font-semibold text-rose-400 shrink-0">Out</span>
+          ) : seat.status === 'left' ? (
+            <span className="text-[9px] font-semibold text-amber-400/90 shrink-0">Left</span>
+          ) : !seat.connected && seat.status === 'active' ? (
+            <span className="text-[9px] font-semibold text-amber-400 shrink-0">Off</span>
+          ) : isActive ? (
+            <span
+              className={`font-mono text-[10px] font-bold tabular-nums shrink-0 ${
+                urgent ? 'text-rose-400 animate-pulse' : 'text-white/85'
+              }`}
+            >
+              {remainingSec}s
+            </span>
+          ) : isMe ? (
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color.light }} title="You" />
+          ) : null}
+        </div>
+
+        <div className="flex items-center justify-between gap-1 mt-1 pl-[2px]">
+          <div className="flex items-center gap-[3px]">
+            {Array.from({ length: board.tokensPerPlayer }).map((_, ti) => {
+              const done = seat.tokens[ti] >= geom.winProgress;
+              const onBoard = seat.tokens[ti] >= 0 && !done;
+              return (
+                <span
+                  key={ti}
+                  className="w-1.5 h-1.5 rounded-full border"
+                  style={{
+                    backgroundColor: done ? '#d9b45b' : onBoard ? color.light : 'transparent',
+                    borderColor: done ? '#e7cc83' : color.light,
+                    opacity: done || onBoard ? 0.95 : 0.35,
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          {showKickControl ? (
+            <button
+              type="button"
+              disabled={!canKickNow}
+              onClick={() => {
+                if (canKickNow) onKick(seat.seatIndex);
+              }}
+              aria-label={canKickNow ? `Kick ${seat.name}` : `Kick locked (${seat.missedTurns}/2 missed)`}
+              className={`px-1 py-0 rounded-full text-[9px] font-semibold flex items-center gap-0.5 leading-[14px] transition ${
+                canKickNow
+                  ? 'bg-rose-500/90 hover:bg-rose-400 text-white cursor-pointer'
+                  : 'text-white/30 cursor-not-allowed'
+              }`}
+            >
+              <Ban className="w-2 h-2" />
+              {canKickNow ? 'Kick' : `${seat.missedTurns}/2`}
+            </button>
+          ) : seat.missedTurns > 0 && seat.status === 'active' ? (
+            <span className={`text-[9px] font-semibold tabular-nums leading-[14px] ${seat.missedTurns >= MISSES_TO_UNLOCK_KICK ? 'text-rose-400' : 'text-amber-400/80'}`}>
+              {seat.missedTurns}/2
+            </span>
+          ) : (
+            <span className="h-[14px]" />
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={card}
-      className={`relative rounded-2xl transition-colors duration-150 ${
-        compact ? 'min-w-[143px] grow px-2 py-2 shrink-0' : 'px-3 py-2.5'
-      } ${
+      className={`relative rounded-2xl transition-colors duration-150 px-3 py-2.5 ${
         isGone
           ? 'bg-white/[0.03] border border-white/[0.05] opacity-40'
           : isActive
-          ? 'bg-[#101932] border'
+          ? 'bg-[#202329] border'
           : 'apple-pill'
       }`}
       style={
         isActive && seat.status === 'active'
           ? {
               backgroundImage: `linear-gradient(110deg, ${color.soft}, transparent)`,
-              borderColor: color.primary,
-              boxShadow: `inset 0 0 15px ${color.soft}`,
+              borderColor: color.primary + 'b3',
             }
           : undefined
       }
@@ -148,7 +277,7 @@ export function PlayerCard({
             {seat.status === 'kicked' ? '🚫' : seat.status === 'left' ? '🚪' : seat.emoji}
           </div>
           {reaction && (
-            <span key={reaction.id} className="reaction-bubble absolute inset-0 rounded-full bg-[#10172e] grid place-items-center text-2xl"
+            <span key={reaction.id} className="reaction-bubble absolute inset-0 rounded-full bg-[#1a1c21] grid place-items-center text-2xl"
               data-reaction={seat.clientId}>{reaction.emoji}</span>
           )}
           {!seat.connected && seat.status === 'active' && (

@@ -12,19 +12,21 @@ export interface PlayerColorTheme {
   ring: string;
 }
 
-function neonColor(id: string, name: string, primary: string, light: string, dark: string): PlayerColorTheme {
-  return { id, name, primary, light, dark, soft: primary + '24', glow: primary + '50', text: light, ring: primary };
+function calmColor(id: string, name: string, primary: string, light: string, dark: string): PlayerColorTheme {
+  return { id, name, primary, light, dark, soft: primary + '22', glow: primary + '3d', text: light, ring: primary };
 }
 
+// Restful, desaturated matte jewel palette — clearly distinct across 8 players
+// without fluorescent neon glare or eye strain on dark mode.
 export const PLAYER_COLORS: readonly PlayerColorTheme[] = [
-  neonColor('ruby', 'Ruby', '#ff2857', '#ff8092', '#8e0a3a'),
-  neonColor('emerald', 'Emerald', '#00f39a', '#6effc3', '#04644d'),
-  neonColor('amber', 'Gold', '#ffca19', '#ffe977', '#975809'),
-  neonColor('sapphire', 'Sapphire', '#2885ff', '#79c4ff', '#153cad'),
-  neonColor('amethyst', 'Plum', '#9952ff', '#d3a7ff', '#5322ae'),
-  neonColor('coral', 'Coral', '#ff661d', '#ffad6c', '#9d2d05'),
-  neonColor('teal', 'Cyan', '#00d9ff', '#78f4ff', '#026389'),
-  neonColor('rose', 'Rose', '#ff33d4', '#ff9af4', '#99096c'),
+  calmColor('ruby', 'Coral', '#c45c67', '#de8b94', '#6d2f36'),
+  calmColor('emerald', 'Sage', '#499477', '#78ba9f', '#25503f'),
+  calmColor('amber', 'Amber', '#c49a47', '#dfbe7a', '#6b511f'),
+  calmColor('sapphire', 'Slate Blue', '#517ec0', '#81a6db', '#284369'),
+  calmColor('amethyst', 'Plum', '#886bb4', '#ad95d1', '#483566'),
+  calmColor('coral', 'Terracotta', '#c2714a', '#dd9877', '#693922'),
+  calmColor('teal', 'Teal', '#428e9f', '#75b5c4', '#204d57'),
+  calmColor('rose', 'Rose', '#b0648b', '#ce8dae', '#5d3148'),
 ];
 
 export function getSeatColorIndex(seatsPerBoard: SeatCapacity, seatIndex: number): number {

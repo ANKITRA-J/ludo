@@ -144,10 +144,13 @@ export function animateMove(
   let finished = false;
   let landed = 0;
   const ripple = (pt: Point) => {
+    const pad = !geom.isClassicSquare && geom.outerRimRadius ? Math.ceil(geom.outerRimRadius + 9) : geom.viewBoxSize / 2;
+    const min = geom.center.x - pad;
+    const span = pad * 2;
     const el = document.createElement('span');
     el.className = 'pawn-ripple';
-    el.style.left = `${pt.x / geom.viewBoxSize * 100}%`;
-    el.style.top = `${pt.y / geom.viewBoxSize * 100}%`;
+    el.style.left = `${(pt.x - min) / span * 100}%`;
+    el.style.top = `${(pt.y - min) / span * 100}%`;
     el.style.color = color;
     el.onanimationend = el.onanimationcancel = () => el.remove();
     effects.append(el);
