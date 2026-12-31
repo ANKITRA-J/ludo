@@ -16,17 +16,16 @@ function classicColor(id: string, name: string, primary: string, light: string, 
   return { id, name, primary, light, dark, soft: primary + '26', glow: primary + '55', text: light, ring: primary };
 }
 
-// Crisp classic Ludo colors — unmistakable against white tiles and wells,
-// balanced like a real painted board (no muddy dark tint, no neon glow).
+// Distinct paint, label and shadow colors for each seat.
 export const PLAYER_COLORS: readonly PlayerColorTheme[] = [
-  classicColor('ruby', 'Red', '#e03e3e', '#f06e6e', '#a62424'),
-  classicColor('emerald', 'Green', '#2ea44f', '#57c274', '#1d6e34'),
-  classicColor('amber', 'Yellow', '#f0cb2d', '#f7dd63', '#b8940e'),
-  classicColor('sapphire', 'Blue', '#3289e6', '#61a9f5', '#1d5ca3'),
-  classicColor('amethyst', 'Purple', '#8e44c9', '#b275e3', '#5c268a'),
-  classicColor('coral', 'Orange', '#e8832a', '#f5a65b', '#a85712'),
-  classicColor('teal', 'Teal', '#1ca3b5', '#52cad9', '#106975'),
-  classicColor('rose', 'Pink', '#d9488a', '#ed7cb0', '#912356'),
+  classicColor('ruby', 'Red', '#ed495e', '#ff8894', '#ae1e3c'),
+  classicColor('emerald', 'Green', '#13b881', '#55e2ad', '#007658'),
+  classicColor('amber', 'Yellow', '#f6bf32', '#ffdc72', '#b97609'),
+  classicColor('sapphire', 'Blue', '#3985f4', '#81baff', '#1751b5'),
+  classicColor('amethyst', 'Purple', '#9062e8', '#c5a2ff', '#5929b2'),
+  classicColor('coral', 'Orange', '#f58034', '#ffb075', '#bf490b'),
+  classicColor('teal', 'Teal', '#1eb9d2', '#70e0f3', '#007b98'),
+  classicColor('rose', 'Pink', '#e554ab', '#ff9ed4', '#ae2477'),
 ];
 
 export function getSeatColorIndex(seatsPerBoard: SeatCapacity, seatIndex: number): number {

@@ -24,13 +24,8 @@ export interface YardGeom {
   armIndex: number;
   colorIndex: number;
   polygon: Point[]; // outer yard shape
-  /** Exact seamless full-fill sector SVG path (used for 6P/8P radial boards to fill entire wedge!) */
-  pathD?: string;
-  innerBox?: { x: number; y: number; size: number; rx: number }; // 4P classic crisp square yard
   center: Point;
   slots: Point[]; // 4 token pedestal positions (slice for 2 tokens)
-  badgePos: Point; // avatar/timer badge position
-  radius: number;
 }
 
 export interface HomeTriangleGeom {
@@ -61,7 +56,9 @@ export interface BoardGeometry {
   startIndexBySeat: number[]; // indexed by seatIndex
   armOutlinePolygons: Point[][];
   centerPolygon: Point[];
-  outerRimRadius?: number;
+  /** Shared crop for the SVG, die and move effects. */
+  viewportRadius: number;
+  arenaRadius: number;
   isClassicSquare: boolean;
   innerBoardRect?: { x: number; y: number; size: number };
 }
@@ -183,13 +180,6 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
     [9, 9], // Arm 3 (Bottom-Right)
   ];
 
-  const yardBadges: Point[] = [
-    { x: 180, y: 568 },
-    { x: 180, y: 332 },
-    { x: 720, y: 332 },
-    { x: 720, y: 568 },
-  ];
-
   const homeTrianglesByArm: Point[][] = [
     [{ x: 360, y: 540 }, { x: 540, y: 540 }, center], // Bottom
     [{ x: 360, y: 360 }, { x: 360, y: 540 }, center], // Left
@@ -228,13 +218,9 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
     const x0 = ox * cell;
     const y0 = oy * cell;
     const size = 6 * cell;
-    const innerPad = 56;
-    const innerSize = size - innerPad * 2;
-    const ix = x0 + innerPad;
-    const iy = y0 + innerPad;
     const cx = x0 + size / 2;
     const cy = y0 + size / 2;
-    const d = 56;
+    const d = 58;
 
     yards.push({
       seatIndex: s,
@@ -246,16 +232,13 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
         { x: x0 + size, y: y0 + size },
         { x: x0, y: y0 + size },
       ],
-      innerBox: { x: ix, y: iy, size: innerSize, rx: 30 },
       center: { x: cx, y: cy },
       slots: [
         { x: cx - d, y: cy - d },
+        { x: cx + d, y: cy + d },
         { x: cx + d, y: cy - d },
         { x: cx - d, y: cy + d },
-        { x: cx + d, y: cy + d },
       ],
-      badgePos: yardBadges[armIdx],
-      radius: innerSize / 2,
     });
 
     const tri = homeTrianglesByArm[armIdx];
@@ -284,8 +267,10 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
     totalTrack: 52,
     homeLaneLength: 5,
     winProgress: 56, // 0..50 main track, 51..55 home lane, 56 home
-    tokenRadius: 21,
-    yardTokenRadius: 23,
+    viewportRadius: viewBoxSize / 2 + 5,
+    arenaRadius: 54,
+    tokenRadius: 23,
+    yardTokenRadius: 32,
     trackTiles,
     safeIndices,
     homeLanes,
@@ -318,7 +303,6 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
   const tileH = N === 6 ? 61 : 55;
   const halfArm = sideLen / 2;
   const rEnd = a_inner + K * tileH;
-  const rCorner = Math.hypot(rEnd, halfArm);
 
   const armVec = (armIdx: number) => {
     const theta = Math.PI / 2 + armIdx * ((2 * Math.PI) / N);
@@ -448,11 +432,11 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
     const tri = [pLeft, pRight, center];
     const finishSlots: Point[] = [];
     for (let fi = 0; fi < 4; fi++) {
-      const row = fi < 2 ? 0.8 : 0.64;
+      const row = a_inner - (fi < 2 ? 20 : 55);
       const spread = (fi % 2 === 0 ? -1 : 1) * (N === 6 ? 21 : 18);
       finishSlots.push({
-        x: center.x + u.x * (a_inner * row) + t.x * spread,
-        y: center.y + u.y * (a_inner * row) + t.y * spread,
+        x: center.x + u.x * row + t.x * spread,
+        y: center.y + u.y * row + t.y * spread,
       });
     }
     homeTriangles.push({
@@ -477,49 +461,25 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
       x: center.x + nextVec.u.x * rEnd - nextVec.t.x * halfArm,
       y: center.y + nextVec.u.y * rEnd - nextVec.t.y * halfArm,
     };
-    const wedgePathD = [
-      `M ${apex.x.toFixed(2)} ${apex.y.toFixed(2)}`,
-      `L ${leftOuter.x.toFixed(2)} ${leftOuter.y.toFixed(2)}`,
-      `L ${rightOuter.x.toFixed(2)} ${rightOuter.y.toFixed(2)}`,
-      'Z',
-    ].join(' ');
-
     const wedgeAngle = theta + Math.PI / N;
     const wu: Point = { x: Math.cos(wedgeAngle), y: Math.sin(wedgeAngle) };
     const wt: Point = { x: -Math.sin(wedgeAngle), y: Math.cos(wedgeAngle) };
-    const rYard = N === 6 ? 336 : 362;
-    const inscribedRadius = rYard * Math.sin(Math.PI / N) - halfArm;
-    const safeRadius = N === 6 ? Math.max(60, inscribedRadius - 9) : Math.max(46, inscribedRadius - 6);
-    const yc: Point = { x: center.x + wu.x * rYard, y: center.y + wu.y * rYard };
-
-    // Classic 3-across + 1-tip pin layout inside the white inner triangle well
-    const slots: Point[] = N === 6
-      ? [
-          { x: center.x + wu.x * 352 - wt.x * 44, y: center.y + wu.y * 352 - wt.y * 44 },
-          { x: center.x + wu.x * 352, y: center.y + wu.y * 352 },
-          { x: center.x + wu.x * 352 + wt.x * 44, y: center.y + wu.y * 352 + wt.y * 44 },
-          { x: center.x + wu.x * 304, y: center.y + wu.y * 304 },
-        ]
-      : [
-          { x: center.x + wu.x * 390 - wt.x * 28, y: center.y + wu.y * 390 - wt.y * 28 },
-          { x: center.x + wu.x * 390, y: center.y + wu.y * 390 },
-          { x: center.x + wu.x * 390 + wt.x * 28, y: center.y + wu.y * 390 + wt.y * 28 },
-          { x: center.x + wu.x * 348, y: center.y + wu.y * 348 },
-        ];
-
-    // Outer flat chord midpoint for the integrated edge nameplate tab
-    const edgeMidR = rEnd * Math.cos(Math.PI / N) + halfArm * Math.sin(Math.PI / N);
-    const badgeR = edgeMidR + (N === 6 ? 13 : 11);
+    // Fit a row of three sockets and one recessed socket inside the wedge.
+    // A two-piece game uses the symmetric outer pair.
+    const edge = rEnd * Math.cos(Math.PI / N) + halfArm * Math.sin(Math.PI / N);
+    const row = edge - (N === 6 ? 44 : 37);
+    const pitch = N === 6 ? 55 : 42;
+    const socket = (r: number, offset: number): Point => ({
+      x: center.x + wu.x * r + wt.x * offset,
+      y: center.y + wu.y * r + wt.y * offset,
+    });
     yards.push({
       seatIndex: a,
       armIndex: a,
       colorIndex: colorIdx,
       polygon: [apex, leftOuter, rightOuter],
-      pathD: wedgePathD,
-      center: yc,
-      slots,
-      badgePos: { x: center.x + wu.x * badgeR, y: center.y + wu.y * badgeR },
-      radius: safeRadius,
+      center: socket(row - pitch / 2, 0),
+      slots: [socket(row, -pitch), socket(row, pitch), socket(row, 0), socket(row - pitch, 0)],
     });
   }
 
@@ -534,8 +494,8 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
     totalTrack,
     homeLaneLength,
     winProgress: totalTrack - 1 + homeLaneLength,
-    tokenRadius: N === 6 ? 20 : 16.5,
-    yardTokenRadius: N === 6 ? 17.5 : 12,
+    tokenRadius: N === 6 ? 23 : 21,
+    yardTokenRadius: N === 6 ? 21 : 16,
     trackTiles,
     safeIndices,
     homeLanes,
@@ -544,7 +504,8 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
     startIndexBySeat,
     armOutlinePolygons,
     centerPolygon,
-    outerRimRadius: rCorner,
+    viewportRadius: rEnd + 5,
+    arenaRadius: N === 6 ? 76 : 88,
     isClassicSquare: false,
   };
 }

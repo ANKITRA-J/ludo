@@ -9,14 +9,12 @@ interface Dice3DProps {
   spinning: boolean;
   requesting: boolean;
   onRollSettled: () => void;
-  accentColor: string;
   canRoll: boolean;
   onRoll: () => void;
   /** Exact pixel arena size (no flaky cqw / preserve-3d across Firefox/Safari!) */
   arenaPx: number;
   /** Exact pixel cube edge size */
   cubePx: number;
-  statusLabel?: string;
 }
 
 type Vec3 = [number, number, number];
@@ -258,12 +256,10 @@ export function Dice3D({
   spinning,
   requesting,
   onRollSettled,
-  accentColor,
   canRoll,
   onRoll,
   arenaPx,
   cubePx,
-  statusLabel,
 }: Dice3DProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const face = value ?? 6;
@@ -353,7 +349,7 @@ export function Dice3D({
       onClick={handleClick}
       disabled={!canRoll || requesting}
       aria-label={requesting ? 'Waiting for roll' : canRoll ? 'Roll dice' : spinning ? 'Rolling dice' : `Dice shows ${face}`}
-      className={`relative w-full h-full flex items-center justify-center rounded-full focus:outline-none select-none ${
+      className={`relative w-full h-full flex items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-white select-none ${
         canRoll && !requesting ? 'cursor-pointer' : 'cursor-default'
       }`}
     >
@@ -364,19 +360,6 @@ export function Dice3D({
         }`}
         style={{ width: `${canvasSize}px`, height: `${canvasSize}px` }}
       />
-
-      {statusLabel && (
-        <span
-          className="dice-label absolute -bottom-[6%] px-2 py-[2px] rounded-full text-[9px] sm:text-[10px] font-bold tracking-[0.07em] uppercase leading-none whitespace-nowrap pointer-events-none border border-white/15"
-          style={{
-            backgroundColor: canRoll ? accentColor : 'rgba(24,26,30,0.94)',
-            color: canRoll ? '#121316' : '#f0f0f2',
-            boxShadow: '0 3px 10px rgba(0,0,0,0.55)',
-          }}
-        >
-          {statusLabel}
-        </span>
-      )}
     </button>
   );
 }

@@ -1,160 +1,166 @@
 import { memo } from 'react';
-import { polygonToPointsAttr, type BoardGeometry } from '../game/boardGeometry';
+import { polygonToPointsAttr, type BoardGeometry, type TileGeom } from '../game/boardGeometry';
 import { getSeatColor } from '../game/colors';
+import type { TokenCount } from '../types/game';
 
 interface SurfaceProps {
   geom: BoardGeometry;
   boardId: number;
+  tokensPerPlayer: TokenCount;
+  occupiedMask: number;
 }
 
-function makeStarPath(cx: number, cy: number, outerR: number, innerR: number, points = 5): string {
-  const step = Math.PI / points;
-  let d = '';
-  for (let i = 0; i < points * 2; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const angle = i * step - Math.PI / 2;
-    const x = cx + Math.cos(angle) * r;
-    const y = cy + Math.sin(angle) * r;
-    d += `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+const STAR = 'M0 -16 4.6 -5.4 16 -4 7.5 3.8 10 15 0 9 -10 15 -7.5 3.8 -16 -4 -4.6 -5.4Z';
+const PAWN = 'M-7 -4a11 11 0 1 1 14 0C7 2 10 7 15 11Q18 13 18 17Q18 21 0 21T-18 17Q-18 13 -15 11C-10 7 -7 2 -7 -4Z';
+
+function EmptyCrown() {
+  return (
+    <path d="M-62 -35 -29 -11 0 -51 29 -11 62 -35 49 27H-49ZM-46 47H46"
+      fill="none" stroke="#475c77" strokeWidth="11" strokeLinejoin="round" strokeLinecap="round" />
+  );
+}
+
+// Every arm uses the same inset, including tiles rotated by 45° or 60°.
+function Tile({ tile, lane = false, vacant }: { tile: TileGeom; lane?: boolean; vacant?: boolean }) {
+  const [a, b, c] = tile.polygon;
+  const w = Math.hypot(b.x - a.x, b.y - a.y);
+  const h = Math.hypot(c.x - b.x, c.y - b.y);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+  const color = vacant || tile.ownerColorIndex === undefined ? null : getSeatColor(tile.ownerColorIndex);
+  const painted = color && (lane || tile.isStart);
+  return (
+    <g transform={`translate(${tile.center.x} ${tile.center.y})`}>
+      <rect transform={`rotate(${angle})`} x={-w / 2 + 1.4} y={-h / 2 + 1.4}
+        width={w - 2.8} height={h - 2.8} rx="7"
+        fill={painted ? color.primary : '#e8ecf3'}
+        stroke={painted ? color.light : '#fff'} strokeWidth="1.1" />
+      {(tile.isStar || tile.isStart) && (
+        <path d={STAR} fill={painted ? '#fff' : '#697995'} strokeLinejoin="round"
+          stroke={painted ? color.dark : '#697995'} strokeWidth="1.7" />
+      )}
+      {tile.isHomeEntry && color && (
+        <path transform={`rotate(${tile.entryAngleDeg})`} d="M-12 0H12M2 -10 12 0 2 10"
+          fill="none" stroke={color.dark} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </g>
+  );
+}
+
+// The surface stays still during turns. Only pawns, the countdown and the
+// center die need to change when a room update arrives.
+export const BoardSurface = memo(function BoardSurface({ geom, boardId, tokensPerPlayer, occupiedMask }: SurfaceProps) {
+  const seated = (seat: number) => Boolean(occupiedMask & (1 << seat));
+  const square = geom.isClassicSquare;
+  const outline = geom.armOutlinePolygons.flatMap(arm => [arm[1], arm[2]]);
+  const socketR = geom.yardTokenRadius * 1.2;
+  const emptyYards = geom.seatsPerBoard === 2 ? [{ x: 180, y: 180 }, { x: 720, y: 720 }] : [];
+  if (square) {
+    for (const yard of geom.yards) {
+      if (!seated(yard.seatIndex)) emptyYards.push(yard.center);
+    }
   }
-  return `${d}Z`;
-}
-
-// Crisp classic Ludo board surface — pure white track tiles, clean dark gridlines,
-// solid painted colors, outlined white safe stars, and a clean dark center well.
-export const BoardBase = memo(function BoardBase({ geom, boardId }: SurfaceProps) {
-  const vb = geom.viewBoxSize;
   return (
     <>
       <defs>
-        <radialGradient id={`arena-well-${boardId}`} cx="40%" cy="32%" r="74%">
-          <stop offset="0%" stopColor="#262b36" />
-          <stop offset="65%" stopColor="#11141a" />
-          <stop offset="100%" stopColor="#090b0f" />
+        <linearGradient id={`well-${boardId}`} x2="0" y2="1">
+          <stop stopColor="#080e1a" />
+          <stop offset="1" stopColor="#202d42" />
+        </linearGradient>
+        <radialGradient id={`hub-${boardId}`}>
+          <stop offset=".38" stopColor="#0b162d" stopOpacity=".55" />
+          <stop offset=".7" stopColor="#142341" stopOpacity=".19" />
+          <stop offset="1" stopColor="#263957" stopOpacity=".02" />
         </radialGradient>
-      </defs>
-
-      {/* Transparent outer area for straight-edged radial polygons; crisp white base for classic square */}
-      {geom.isClassicSquare && (
-        <rect x="0" y="0" width={vb} height={vb} fill="#ffffff" />
-      )}
-
-      {/* Neutral soft-grey unused corners for 2P 1v1 */}
-      {geom.isClassicSquare && geom.seatsPerBoard === 2 && (
-        <>
-          {[
-            { x: 0, y: 0 },
-            { x: 540, y: 540 },
-          ].map((u, i) => (
-            <g key={`unused-${i}`}>
-              <rect x={u.x} y={u.y} width={360} height={360} fill="#e2e8f0" stroke="#1e293b" strokeWidth="2.5" />
-              <rect
-                x={u.x + 50}
-                y={u.y + 50}
-                width={260}
-                height={260}
-                rx={24}
-                fill="#f8fafc"
-                stroke="#cbd5e1"
-                strokeWidth="2"
-              />
+        {geom.yards.map(({ colorIndex }) => {
+          const col = getSeatColor(colorIndex);
+          const id = `${boardId}-${colorIndex}`;
+          return (
+            <g key={id}>
+              <linearGradient id={`paint-${id}`} x1="0.15" x2="0.55" y2="1">
+                <stop stopColor={col.light} />
+                <stop offset=".32" stopColor={col.primary} />
+                <stop offset="1" stopColor={col.dark} />
+              </linearGradient>
+              <linearGradient id={`piece-${id}`}>
+                <stop stopColor={col.dark} />
+                <stop offset=".34" stopColor={col.light} />
+                <stop offset=".6" stopColor={col.primary} />
+                <stop offset="1" stopColor={col.dark} />
+              </linearGradient>
+              <radialGradient id={`head-${id}`} cx=".34" cy=".24" r=".77">
+                <stop stopColor={col.light} />
+                <stop offset=".52" stopColor={col.primary} />
+                <stop offset="1" stopColor={col.dark} />
+              </radialGradient>
+              <g id={`pawn-${id}`} strokeLinejoin="round">
+                <path d={PAWN} stroke="#122038" strokeWidth="6.8" />
+                <path d={PAWN} stroke="#fff" strokeWidth="3.3" fill={`url(#piece-${id})`} />
+                <circle cy="-12.5" r="10.9" fill={`url(#head-${id})`} />
+                <ellipse cx="-3" cy="-17" rx="3.5" ry="2.3" fill="white" opacity=".8" />
+                <path d="M-15 13Q0 17 15 13" fill="none" stroke={col.dark} strokeWidth="2" />
+              </g>
             </g>
-          ))}
-          <polygon points="360,360 360,540 450,450" fill="#cbd5e1" stroke="#1e293b" strokeWidth="2" />
-          <polygon points="540,360 540,540 450,450" fill="#cbd5e1" stroke="#1e293b" strokeWidth="2" />
-        </>
+          );
+        })}
+      </defs>
+      {square ? (
+        <rect width="900" height="900" rx="36" fill="#475468" stroke="#65738a" strokeWidth="6" />
+      ) : (
+        <polygon points={polygonToPointsAttr(outline)} fill="#475468" stroke="#65738a" strokeWidth="7" strokeLinejoin="round" />
       )}
-    </>
-  );
-});
 
-export const BoardTrack = memo(function BoardTrack({ geom }: SurfaceProps) {
-  return (
-    <>
-      {/* Track — crisp white tiles with solid colored start squares */}
-      {geom.trackTiles.map((tile) => {
-        const ownerColor =
-          tile.ownerColorIndex !== undefined ? getSeatColor(tile.ownerColorIndex) : null;
-        const isActiveStart = Boolean(tile.isStart && tile.ownerSeatIndex !== undefined && ownerColor);
-        const fill = isActiveStart ? ownerColor!.primary : '#ffffff';
-
+      {emptyYards.map(({ x, y }) => (
+        <g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
+          <rect x="-177" y="-177" width="354" height="354" rx="31" fill="#273447" />
+          <EmptyCrown />
+        </g>
+      ))}
+      {geom.yards.map(yard => {
+        const { center, colorIndex, slots } = yard;
+        const occupied = seated(yard.seatIndex);
+        if (square && !occupied) return null;
+        const paint = occupied ? `url(#paint-${boardId}-${colorIndex})` : '#273447';
         return (
-          <g key={`track-${tile.index}`}>
-            <polygon
-              points={polygonToPointsAttr(tile.polygon)}
-              fill={fill}
-              stroke="#1f2937"
-              strokeWidth="1.9"
-              strokeLinejoin="round"
-            />
-            {isActiveStart && (
-              <path
-                d={makeStarPath(tile.center.x, tile.center.y, 15.5, 6.8, 5)}
-                fill="none"
-                stroke="#ffffff"
-                strokeWidth="2"
-                strokeLinejoin="round"
-              />
+          <g key={yard.seatIndex}>
+            {square ? (
+              <g transform={`translate(${center.x} ${center.y})`}>
+                <rect x="-177" y="-177" width="354" height="354" rx="31" fill={paint} />
+                <rect x="-130" y="-130" width="260" height="260" rx="51" fill="#101e36" fillOpacity=".19"
+                  stroke="white" strokeOpacity=".32" strokeWidth="3" />
+              </g>
+            ) : (
+              <polygon points={polygonToPointsAttr(yard.polygon)} fill={paint}
+                stroke="#475468" strokeWidth="3" strokeLinejoin="round" />
             )}
-            {tile.isStar && !isActiveStart && (
-              <path
-                d={makeStarPath(tile.center.x, tile.center.y, 15.5, 6.8, 5)}
-                fill="none"
-                stroke={tile.isStart ? '#94a3b8' : '#334155'}
-                strokeWidth="1.9"
-                strokeLinejoin="round"
-              />
-            )}
-            {tile.isHomeEntry && tile.ownerSeatIndex !== undefined && ownerColor && tile.entryAngleDeg !== undefined && (
-              <g transform={`translate(${tile.center.x},${tile.center.y}) rotate(${tile.entryAngleDeg})`}>
-                <path
-                  d="M -11 0 L 10 0 M 3 -7 L 11 0 L 3 7"
-                  fill="none"
-                  stroke={ownerColor.primary}
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+            {!occupied && (
+              <g transform={`translate(${center.x} ${center.y}) scale(.54)`}>
+                <EmptyCrown />
               </g>
             )}
+            {occupied && slots.slice(0, tokensPerPlayer).map(({ x, y }, i) => (
+              <g key={i} transform={`translate(${x} ${y})`}>
+                <circle r={socketR} cy="2" fill="white" opacity=".33" />
+                <circle r={socketR} fill="#0b1729" fillOpacity=".47" />
+                <circle r={socketR - 3} cy="1" fill={getSeatColor(colorIndex).dark} opacity=".55" />
+              </g>
+            ))}
           </g>
         );
       })}
-
-      {/* Solid bold colored home lanes */}
-      {geom.homeLanes.map((lane, seatIdx) =>
-        lane.map((tile, step) => {
-          const col = getSeatColor(tile.ownerColorIndex!);
-          return (
-            <polygon
-              key={`home-${seatIdx}-${step}`}
-              points={polygonToPointsAttr(tile.polygon)}
-              fill={col.primary}
-              stroke="#1f2937"
-              strokeWidth="1.9"
-              strokeLinejoin="round"
-            />
-          );
-        }),
-      )}
-
-      {/* Center polygon & solid bold crown triangles */}
-      <polygon
-        points={polygonToPointsAttr(geom.centerPolygon)}
-        fill="#141820"
-        stroke="#1f2937"
-        strokeWidth="2"
-      />
-      {geom.homeTriangles.map((tri) => (
-        <polygon
-          key={`tri-${tri.seatIndex}`}
-          points={polygonToPointsAttr(tri.polygon)}
-          fill={getSeatColor(tri.colorIndex).primary}
-          stroke="#1f2937"
-          strokeWidth="2.2"
-          strokeLinejoin="round"
-        />
+      {geom.trackTiles.map(tile => (
+        <Tile key={tile.index} tile={tile}
+          vacant={tile.ownerSeatIndex !== undefined && !seated(tile.ownerSeatIndex)} />
       ))}
+      {geom.homeLanes.map((lane, seat) =>
+        seated(seat) && lane.map(tile => <Tile key={`lane-${seat}-${tile.index}`} tile={tile} lane />)
+      )}
+      <polygon points={polygonToPointsAttr(geom.centerPolygon)} fill="#263146" />
+      {geom.homeTriangles.map(tri => seated(tri.seatIndex) && (
+        <polygon key={tri.seatIndex} points={polygonToPointsAttr(tri.polygon)}
+          fill={getSeatColor(tri.colorIndex).primary} fillOpacity={square ? 1 : 0.9}
+          stroke="#3a485c" strokeWidth="2.6" strokeLinejoin="round" />
+      ))}
+      <polygon points={polygonToPointsAttr(geom.centerPolygon)} fill={`url(#hub-${boardId})`} />
     </>
   );
 });
