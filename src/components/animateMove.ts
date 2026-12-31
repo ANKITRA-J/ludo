@@ -144,7 +144,7 @@ export function animateMove(
   let finished = false;
   let landed = 0;
   const ripple = (pt: Point) => {
-    const pad = !geom.isClassicSquare && geom.outerRimRadius ? Math.ceil(geom.outerRimRadius + 9) : geom.viewBoxSize / 2;
+    const pad = !geom.isClassicSquare && geom.outerRimRadius ? (geom.seatsPerBoard === 6 ? 438 : 458) : geom.viewBoxSize / 2;
     const min = geom.center.x - pad;
     const span = pad * 2;
     const el = document.createElement('span');

@@ -12,26 +12,26 @@ export interface PlayerColorTheme {
   ring: string;
 }
 
-function calmColor(id: string, name: string, primary: string, light: string, dark: string): PlayerColorTheme {
-  return { id, name, primary, light, dark, soft: primary + '22', glow: primary + '3d', text: light, ring: primary };
+function classicColor(id: string, name: string, primary: string, light: string, dark: string): PlayerColorTheme {
+  return { id, name, primary, light, dark, soft: primary + '26', glow: primary + '55', text: light, ring: primary };
 }
 
-// Restful, desaturated matte jewel palette — clearly distinct across 8 players
-// without fluorescent neon glare or eye strain on dark mode.
+// Crisp classic Ludo colors — unmistakable against white tiles and wells,
+// balanced like a real painted board (no muddy dark tint, no neon glow).
 export const PLAYER_COLORS: readonly PlayerColorTheme[] = [
-  calmColor('ruby', 'Coral', '#c45c67', '#de8b94', '#6d2f36'),
-  calmColor('emerald', 'Sage', '#499477', '#78ba9f', '#25503f'),
-  calmColor('amber', 'Amber', '#c49a47', '#dfbe7a', '#6b511f'),
-  calmColor('sapphire', 'Slate Blue', '#517ec0', '#81a6db', '#284369'),
-  calmColor('amethyst', 'Plum', '#886bb4', '#ad95d1', '#483566'),
-  calmColor('coral', 'Terracotta', '#c2714a', '#dd9877', '#693922'),
-  calmColor('teal', 'Teal', '#428e9f', '#75b5c4', '#204d57'),
-  calmColor('rose', 'Rose', '#b0648b', '#ce8dae', '#5d3148'),
+  classicColor('ruby', 'Red', '#e03e3e', '#f06e6e', '#a62424'),
+  classicColor('emerald', 'Green', '#2ea44f', '#57c274', '#1d6e34'),
+  classicColor('amber', 'Yellow', '#f0cb2d', '#f7dd63', '#b8940e'),
+  classicColor('sapphire', 'Blue', '#3289e6', '#61a9f5', '#1d5ca3'),
+  classicColor('amethyst', 'Purple', '#8e44c9', '#b275e3', '#5c268a'),
+  classicColor('coral', 'Orange', '#e8832a', '#f5a65b', '#a85712'),
+  classicColor('teal', 'Teal', '#1ca3b5', '#52cad9', '#106975'),
+  classicColor('rose', 'Pink', '#d9488a', '#ed7cb0', '#912356'),
 ];
 
 export function getSeatColorIndex(seatsPerBoard: SeatCapacity, seatIndex: number): number {
   if (seatsPerBoard === 2) {
-    // Opposite corners on 4-arm board: Ruby vs Amber
+    // Opposite corners on 4-arm board: Ruby vs Gold
     return seatIndex === 0 ? 0 : 2;
   }
   return seatIndex % PLAYER_COLORS.length;

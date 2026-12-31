@@ -78,7 +78,7 @@ export function LudoBoard({
   const activeSeat = board.seats[board.turnSeatIndex];
   const activeColor = getSeatColor(activeSeat?.colorIndex ?? 0);
 
-  const vpPad = !geom.isClassicSquare && geom.outerRimRadius ? Math.ceil(geom.outerRimRadius + 9) : geom.viewBoxSize / 2;
+  const vpPad = !geom.isClassicSquare && geom.outerRimRadius ? (geom.seatsPerBoard === 6 ? 438 : 458) : geom.viewBoxSize / 2;
   const vbMin = geom.center.x - vpPad;
   const vb = vpPad * 2;
 
@@ -147,7 +147,7 @@ export function LudoBoard({
     [isMyTurnToMove, board.legalMoves],
   );
 
-  const framePadding = geom.isClassicSquare ? 8 : 6;
+  const framePadding = geom.isClassicSquare ? 6 : 0;
   const resolvedSide = boardSidePx ?? 520;
   const arenaPx = Math.max(26, Math.round((resolvedSide - framePadding) * (arenaDiameterPct / 100)));
   const cubePx = Math.round(arenaPx * (geom.isClassicSquare ? 0.64 : 0.56));
@@ -183,11 +183,23 @@ export function LudoBoard({
 
   const isRadial = !geom.isClassicSquare;
 
+  // Exact geometric incenter inset so white inner triangle keeps an even colored frame on all 3 sides
+  const insetTriangle = (pts: Array<{ x: number; y: number }>, d: number) => {
+    const [a, b, c] = pts;
+    const len = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(q.x - p.x, q.y - p.y);
+    const la = len(b, c), lb = len(a, c), lc = len(a, b);
+    const ix = (la * a.x + lb * b.x + lc * c.x) / (la + lb + lc);
+    const iy = (la * a.y + lb * b.y + lc * c.y) / (la + lb + lc);
+    const inradius = Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / (la + lb + lc);
+    const frac = Math.min(0.45, d / Math.max(1, inradius));
+    return pts.map(p => `${(p.x + (ix - p.x) * frac).toFixed(2)},${(p.y + (iy - p.y) * frac).toFixed(2)}`).join(' ');
+  };
+
   return (
     <div ref={boardHostRef} className="w-full h-full flex items-center justify-center min-w-0 min-h-0">
       <div
-        className={`relative aspect-square select-none flex items-center justify-center board-frame ${
-          isRadial ? 'rounded-full p-[3px] sm:p-1.5' : 'rounded-[1.25rem] sm:rounded-[1.5rem] p-1 sm:p-1.5'
+        className={`relative aspect-square select-none flex items-center justify-center ${
+          isRadial ? '' : 'rounded-[1rem] sm:rounded-[1.25rem] p-[3px] bg-[#1e2430] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.65)]'
         }`}
         style={
           boardSidePx
@@ -195,10 +207,9 @@ export function LudoBoard({
             : { width: 'min(100%, 100%)', aspectRatio: '1 / 1' }
         }
       >
-      {/* Calm matte charcoal board surface */}
       <div
-        className={`relative aspect-square w-full h-full overflow-hidden bg-[#14161a] board-inlay ${
-          isRadial ? 'rounded-full' : 'rounded-[1rem] sm:rounded-[1.2rem]'
+        className={`relative aspect-square w-full h-full overflow-hidden ${
+          isRadial ? '' : 'rounded-[0.8rem] sm:rounded-[1rem] bg-white'
         }`}
       >
         <svg
@@ -209,7 +220,7 @@ export function LudoBoard({
         >
           <BoardBase geom={geom} boardId={board.boardId} />
 
-          {/* Calm tinted Home Yards — only the active turn lights up */}
+          {/* Crisp classic Home Yards — bold solid color with pure white inner well */}
           {geom.yards.map((yard) => {
             const seat = board.seats[yard.seatIndex];
             const color = getSeatColor(yard.colorIndex);
@@ -226,82 +237,74 @@ export function LudoBoard({
                       y={yard.polygon[0].y}
                       width={360}
                       height={360}
-                      fill={`url(#enamel-${board.boardId}-${yard.seatIndex})`}
+                      fill={color.primary}
+                      stroke="#1f2937"
+                      strokeWidth="2.4"
                     />
-                    <rect
-                      x={yard.polygon[0].x + 3}
-                      y={yard.polygon[0].y + 3}
-                      width="354" height="354" rx="4" fill="none"
-                      stroke={isActive ? color.light : color.primary}
-                      strokeWidth={isActive ? 4 : 1.5}
-                      opacity={isActive ? 0.85 : 0.28}
-                    />
-                    {/* Recessed dark charcoal pedestal well */}
                     <rect
                       x={yard.innerBox.x}
                       y={yard.innerBox.y}
                       width={yard.innerBox.size}
                       height={yard.innerBox.size}
-                      rx={yard.innerBox.rx + 4}
-                      fill="#121418"
-                      stroke={isActive ? color.light : color.primary}
-                      strokeWidth={isActive ? 3.2 : 1.6}
-                      strokeOpacity={isActive ? 0.9 : 0.4}
+                      rx={20}
+                      fill="#ffffff"
+                      stroke={isActive ? '#111827' : '#1f2937'}
+                      strokeWidth={isActive ? 4.5 : 2.4}
                     />
-                    <rect
-                      x={yard.innerBox.x - 8}
-                      y={yard.innerBox.y - 8}
-                      width={yard.innerBox.size + 16}
-                      height={yard.innerBox.size + 16}
-                      rx={yard.innerBox.rx + 10}
-                      fill="none"
-                      stroke={color.light}
-                      strokeWidth="4.5"
-                      opacity={isActive ? 0.65 : 0}
-                    />
+                    {isActive && (
+                      <rect
+                        x={yard.innerBox.x + 6}
+                        y={yard.innerBox.y + 6}
+                        width={yard.innerBox.size - 12}
+                        height={yard.innerBox.size - 12}
+                        rx={14}
+                        fill="none"
+                        stroke={color.primary}
+                        strokeWidth="4"
+                        strokeOpacity="0.55"
+                      />
+                    )}
                   </>
                 ) : (
                   <>
                     <path
                       d={yard.pathD ?? ''}
-                      fill={`url(#enamel-${board.boardId}-${yard.seatIndex})`}
-                      stroke={isActive ? color.light : 'rgba(255,255,255,0.09)'}
-                      strokeWidth={isActive ? 4.5 : 1.4}
+                      fill={color.primary}
+                      stroke="#1f2937"
+                      strokeWidth="2.6"
                       strokeLinejoin="round"
                     />
-                    <circle
-                      cx={yard.center.x}
-                      cy={yard.center.y}
-                      r={yard.radius}
-                      fill="#121418"
-                      stroke={isActive ? color.light : color.primary}
-                      strokeWidth={isActive ? 3.2 : 1.5}
-                      strokeOpacity={isActive ? 0.9 : 0.42}
+                    <polygon
+                      points={insetTriangle(yard.polygon, geom.seatsPerBoard === 6 ? 25 : 18)}
+                      fill="#ffffff"
+                      stroke="#1f2937"
+                      strokeWidth={isActive ? 3.5 : 2}
+                      strokeLinejoin="round"
                     />
+                    {isActive && (
+                      <polygon
+                        points={insetTriangle(yard.polygon, geom.seatsPerBoard === 6 ? 31 : 23)}
+                        fill="none"
+                        stroke={color.primary}
+                        strokeWidth="3.2"
+                        strokeOpacity="0.45"
+                        strokeLinejoin="round"
+                      />
+                    )}
                   </>
                 )}
 
-                {/* Carved circular token pedestals */}
-                {yard.slots.slice(0, board.tokensPerPlayer).map((slot, sIdx) => (
-                  <g key={`ped-${yard.seatIndex}-${sIdx}`}>
-                    <circle
-                      cx={slot.x}
-                      cy={slot.y}
-                      r={geom.yardTokenRadius + (geom.seatsPerBoard === 8 ? 4 : 6.5)}
-                      fill={`url(#well-nest-${board.boardId}-${yard.seatIndex})`}
-                      stroke={color.primary}
-                      strokeWidth="1.2"
-                      strokeOpacity="0.32"
-                    />
-                    <circle
-                      cx={slot.x}
-                      cy={slot.y}
-                      r={geom.yardTokenRadius + 1.2}
-                      fill="none"
-                      stroke="rgba(255,255,255,0.09)"
-                      strokeWidth="1"
-                    />
-                  </g>
+                {/* Minimal subtle ring slots on classic square boards only (clean open white triangle on radial!) */}
+                {yard.innerBox && yard.slots.slice(0, board.tokensPerPlayer).map((slot, sIdx) => (
+                  <circle
+                    key={`ped-${yard.seatIndex}-${sIdx}`}
+                    cx={slot.x}
+                    cy={slot.y}
+                    r={geom.yardTokenRadius + 5}
+                    fill="#f8fafc"
+                    stroke={color.primary}
+                    strokeWidth="2.2"
+                  />
                 ))}
               </g>
             );
@@ -314,47 +317,32 @@ export function LudoBoard({
             {/* Breathing halo when it's your turn to roll */}
             {isMyTurnToRoll && (
               <circle
-                r={arenaR + 12}
+                r={arenaR + 10}
                 fill="none"
                 stroke={activeColor.light}
-                strokeWidth="6"
+                strokeWidth="5"
                 className="animate-arena-pulse"
               />
             )}
 
-            {/* Contact shadow */}
-            <circle r={arenaR + 13} cy="4" fill="rgba(0,0,0,0.42)" />
-            {/* Die rim */}
-            <circle
-              r={arenaR + 9}
-              fill={`url(#rim-${board.boardId})`}
-            />
-
-            {/* Recessed obsidian graphite well */}
+            <circle r={arenaR + 8} fill="#141820" stroke="#1f2937" strokeWidth="2.5" />
             <circle r={arenaR} fill={`url(#arena-well-${board.boardId})`} />
-            <circle
-              r={arenaR - 2}
-              fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth="1.5"
-            />
 
-            {/* Live turn countdown progress ring encircling the 3D dice! */}
             <circle
-              r={arenaR + 5}
+              r={arenaR + 4}
               fill="none"
-              stroke="rgba(28,28,30,0.65)"
-              strokeWidth="5"
+              stroke="rgba(255,255,255,0.14)"
+              strokeWidth="4.5"
             />
             {board.status === 'playing' && (
               <circle
                 key={board.turnDeadlineMs}
                 className="turn-ring"
                 ref={arenaRingRef}
-                r={arenaR + 5}
+                r={arenaR + 4}
                 fill="none"
                 stroke={activeColor.light}
-                strokeWidth="5"
+                strokeWidth="4.5"
                 strokeLinecap="round"
                 strokeDasharray={arenaRingCirc}
                 strokeDashoffset={0}
@@ -363,21 +351,64 @@ export function LudoBoard({
             )}
           </g>
 
-          {/* Compact On-Board Avatar Badges (clean, quiet, zero duplicate text) */}
+          {/* On-board Nameplate Tabs (radial 6P/8P) or clean corner badges (classic 2P/4P) */}
           {geom.yards.map((yard) => {
             const seat = board.seats[yard.seatIndex];
             if (!seat) return null;
             const col = getSeatColor(yard.colorIndex);
             const isActive = board.status === 'playing' && board.turnSeatIndex === yard.seatIndex;
-            const r = geom.seatsPerBoard === 8 ? 14.5 : geom.seatsPerBoard === 6 ? 17.5 : 23;
+            if (isRadial) {
+              const N = geom.seatsPerBoard;
+              const angleDeg = 90 + (yard.seatIndex + 0.5) * (360 / N);
+              const flip = angleDeg > 90 && angleDeg < 270;
+              const textAngle = flip ? angleDeg + 180 : angleDeg;
+              const tabW = N === 6 ? 136 : 96;
+              const tabH = N === 6 ? 28 : 24;
+              const isLight = col.id === 'amber';
+              return (
+                <g
+                  key={`badge-${yard.seatIndex}`}
+                  transform={`translate(${yard.badgePos.x},${yard.badgePos.y}) rotate(${textAngle})`}
+                  opacity={seat.status === 'kicked' || seat.status === 'left' ? 0.45 : 1}
+                >
+                  <rect
+                    x={-tabW / 2}
+                    y={-tabH / 2}
+                    width={tabW}
+                    height={tabH}
+                    rx={8}
+                    fill={col.primary}
+                    stroke={isActive ? '#ffffff' : '#1f2937'}
+                    strokeWidth={isActive ? 3.5 : 2}
+                  />
+                  <text
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={N === 6 ? 14 : 11.5}
+                    fontWeight="800"
+                    fill={isLight ? '#1a1d24' : '#ffffff'}
+                  >
+                    {seat.status === 'kicked' ? 'Out' : seat.status === 'left' ? 'Left' : seat.name.slice(0, N === 6 ? 11 : 8)}
+                  </text>
+                  {seat.missedTurns > 0 && seat.status === 'active' && (
+                    <g transform={`translate(${tabW / 2 - 4},${-tabH / 2 + 2})`}>
+                      <circle r="9" fill={seat.missedTurns >= 2 ? '#dc2626' : '#d97706'} stroke="#fff" strokeWidth="1.5" />
+                      <text textAnchor="middle" dominantBaseline="central" fontSize="10" fontWeight="800" fill="#fff">
+                        {seat.missedTurns}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            }
+            const r = 21;
             const circ = 2 * Math.PI * (r + 4);
-
             return (
               <g key={`badge-${yard.seatIndex}`} transform={`translate(${yard.badgePos.x},${yard.badgePos.y})`}>
                 {isActive && (
                   <>
-                    <circle r={r + 7} fill="#1d1d1f" opacity="0.92" />
-                    <circle r={r + 4} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="4" />
+                    <circle r={r + 6} fill="#141820" opacity="0.95" />
+                    <circle r={r + 3.5} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="3.5" />
                     <circle
                       key={board.turnDeadlineMs}
                       className="turn-ring"
@@ -385,10 +416,10 @@ export function LudoBoard({
                         if (el) badgeRingRefs.current.set(yard.seatIndex, el);
                         else badgeRingRefs.current.delete(yard.seatIndex);
                       }}
-                      r={r + 4}
+                      r={r + 3.5}
                       fill="none"
                       stroke={activeColor.light}
-                      strokeWidth="4"
+                      strokeWidth="3.5"
                       strokeLinecap="round"
                       strokeDasharray={circ}
                       strokeDashoffset={0}
@@ -398,33 +429,23 @@ export function LudoBoard({
                 )}
                 <circle
                   r={r}
-                  fill="#191b20"
-                  stroke={isActive ? '#e8e4dc' : col.primary}
-                  strokeWidth={isActive ? 2.5 : 1.8}
+                  fill="#ffffff"
+                  stroke={isActive ? col.dark : col.primary}
+                  strokeWidth={2.5}
                   opacity={seat.status === 'kicked' ? 0.45 : 1}
                 />
-                <text
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={geom.seatsPerBoard === 8 ? 14.5 : geom.seatsPerBoard === 6 ? 17.5 : 22}
-                >
+                <text textAnchor="middle" dominantBaseline="central" fontSize={20}>
                   {seat.status === 'kicked' ? '🚫' : seat.status === 'left' ? '🚪' : seat.emoji}
                 </text>
                 {seat.missedTurns > 0 && seat.status === 'active' && (
                   <g transform={`translate(${r * 0.72},${-r * 0.72})`}>
                     <circle
-                      r="9.5"
-                      fill={seat.missedTurns >= 2 ? '#e11d48' : '#d97706'}
+                      r="9"
+                      fill={seat.missedTurns >= 2 ? '#dc2626' : '#d97706'}
                       stroke="#fff"
-                      strokeWidth="1.8"
+                      strokeWidth="1.6"
                     />
-                    <text
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                      fontSize="10.5"
-                      fontWeight="800"
-                      fill="#fff"
-                    >
+                    <text textAnchor="middle" dominantBaseline="central" fontSize="10" fontWeight="800" fill="#fff">
                       {seat.missedTurns}
                     </text>
                   </g>
@@ -433,7 +454,7 @@ export function LudoBoard({
             );
           })}
 
-          {/* The outer group owns each confirmed position during animation. */}
+          {/* Iconic Classic Ludo Teardrop Pin Pawns */}
           {renderTokens.map((tok) => {
             const seat = board.seats[tok.seatIndex];
             if (!seat) return null;
@@ -445,6 +466,9 @@ export function LudoBoard({
               tok.seatIndex === board.turnSeatIndex &&
               board.autoPlayTokenIndex === tok.tokenIndex;
             const r = geom.tokenRadius;
+            const headY = -r * 0.3;
+            const tipY = r * 0.92;
+            const pinPath = `M 0 ${tipY} C ${-r * 0.34} ${r * 0.36} ${-r * 0.86} ${r * 0.06} ${-r * 0.86} ${headY} A ${r * 0.86} ${r * 0.86} 0 1 1 ${r * 0.86} ${headY} C ${r * 0.86} ${r * 0.06} ${r * 0.34} ${r * 0.36} 0 ${tipY} Z`;
 
             return (
               <g
@@ -475,62 +499,50 @@ export function LudoBoard({
                   if (el) tokenElsRef.current.set(tok.key, el);
                   else tokenElsRef.current.delete(tok.key);
                 }}>
-                  <ellipse cy={r * 0.6} rx={r * 0.94} ry={r * 0.58} fill="#000" opacity=".52" />
+                  {/* Tiny grounded tip dot only — no muddy blob shadow */}
+                  <ellipse cx="0" cy={tipY + 0.5} rx={r * 0.34} ry={r * 0.14} fill="#000" opacity=".24" />
                   {isLegal && !forcedMove && (
                     <circle
                       cx="0"
-                      cy="0"
-                      r={r + 8}
+                      cy={headY}
+                      r={r * 1.16}
                       fill="none"
-                      stroke="#f0df99"
-                      strokeWidth="3.8"
+                      stroke="#111827"
+                      strokeWidth="3.5"
+                      strokeDasharray="6 4"
                       className="animate-token-ring"
                     />
                   )}
-
                   {isAutoTarget && (
                     <circle
                       cx="0"
-                      cy="0"
-                      r={r + 7}
+                      cy={headY}
+                      r={r * 1.12}
                       fill="none"
-                      stroke={col.light}
-                      strokeWidth="3.5"
-                      strokeDasharray="6 4"
+                      stroke={col.primary}
+                      strokeWidth="3"
+                      strokeDasharray="5 3"
                     />
                   )}
-
-                  {/* Pawn base skirt */}
-                  <circle cx="0" cy="2.6" r={r} fill={col.dark} />
-
-                  {/* Subtle satin collar */}
+                  {/* Outer crisp white map-pin body */}
+                  <path
+                    d={pinPath}
+                    fill="#ffffff"
+                    stroke={isLegal && !forcedMove ? '#f59e0b' : '#1f2937'}
+                    strokeWidth={isLegal && !forcedMove ? 2.8 : 1.7}
+                    strokeLinejoin="round"
+                  />
+                  {/* Bold solid colored circular pin head */}
                   <circle
                     cx="0"
-                    cy="0"
-                    r={r}
-                    fill="#ece9e4"
-                    fillOpacity="0.92"
-                    stroke={isLegal && !forcedMove ? '#f0df99' : '#0f1013'}
-                    strokeWidth={isLegal && !forcedMove ? 3 : 1.4}
+                    cy={headY}
+                    r={r * 0.54}
+                    fill={col.primary}
+                    stroke={col.dark}
+                    strokeWidth="1.2"
                   />
-
-                  {/* Smooth satin domed body */}
-                  <circle cx="0" cy="-0.5" r={r - 2.6} fill={`url(#pawn-dome-${board.boardId}-${tok.seatIndex})`} />
-
-                  {/* Subtle center crown button */}
-                  <circle cx="0" cy="-1" r={r * 0.36} fill={col.dark} opacity="0.28" />
-                  <circle cx="0" cy="-1.6" r={r * 0.22} fill="#f7f4ef" opacity="0.88" />
-
-                  {/* Soft crescent specular gleam */}
-                  <ellipse
-                    cx={-r * 0.26}
-                    cy={-r * 0.3}
-                    rx={r * 0.24}
-                    ry={r * 0.11}
-                    fill="#ffffff"
-                    opacity="0.52"
-                    transform="rotate(-30)"
-                  />
+                  {/* Clean subtle specular dot */}
+                  <circle cx={-r * 0.16} cy={headY - r * 0.18} r={r * 0.14} fill="#ffffff" opacity="0.65" />
 
                   {isLegal && <circle cx="0" cy="0" r={Math.max(r + 10, 30 / tok.scale)} fill="transparent" />}
                 </g>

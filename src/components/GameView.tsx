@@ -8,12 +8,14 @@ import {
   LogOut,
   MessageSquare,
   ShieldCheck,
+  Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { BoardSeat, ReactionMessage, RoomState } from '../types/game';
 import { getSeatColor } from '../game/colors';
-import { rollId } from '../game/rules';
+import { MISSES_TO_UNLOCK_KICK, rollId } from '../game/rules';
 import { buildInviteUrl } from '../net/roomUrl';
 import { turnId } from '../net/sync';
 import { LudoBoard } from './LudoBoard';
@@ -67,6 +69,7 @@ export function GameView({
   const [copied, setCopied] = useState(false);
   const [showFairness, setShowFairness] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [playersOpen, setPlayersOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   const board = roomState.boards[0];
@@ -150,6 +153,10 @@ export function GameView({
   };
 
   const occupiedSeats = board.seats.filter((s): s is BoardSeat => s !== null);
+  const anyKickable =
+    isSeatedHere &&
+    board.status === 'playing' &&
+    occupiedSeats.some((s) => s.status === 'active' && s.clientId !== myClientId && s.missedTurns >= MISSES_TO_UNLOCK_KICK);
   // Numbering runs from bottom left up the left edge and down the right.
   // Vacant seats must not move other players to the opposite side.
   const half = board.seatsPerBoard / 2;
@@ -284,6 +291,22 @@ export function GameView({
               <Eye className="w-3 h-3" /> {roomState.spectators.length}
             </span>
           )}
+          {/* Players drawer toggle (mobile/tablet — keeps board huge by default) */}
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(false);
+              setPlayersOpen((v) => !v);
+            }}
+            title="Players"
+            className="lg:hidden relative h-8 px-2.5 rounded-full apple-pill flex items-center gap-1 text-[11px] font-semibold text-white/85 hover:text-white hover:bg-white/[0.12] cursor-pointer transition"
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{occupiedSeats.length}</span>
+            {anyKickable && (
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[#101114] animate-pulse" />
+            )}
+          </button>
           {/* Chat toggle (visible below xl where side chat docks permanently) */}
           <button
             type="button"
@@ -328,29 +351,22 @@ export function GameView({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex flex-col justify-between lg:justify-center lg:flex-row items-stretch gap-1.5 lg:gap-4 px-1.5 sm:px-4 pb-2 max-w-[1520px] w-full mx-auto relative z-10">
-        {/* Compact mobile player strip (all seats visible in minimal vertical space) */}
-        <div className="mobile-seats lg:hidden shrink-0 px-0.5" data-seats={occupiedSeats.length}>
-          {occupiedSeats.map((seat) => (
-            <PlayerCard
-              key={seat.seatIndex}
-              seat={seat}
-              board={board}
-              isActive={board.status === 'playing' && board.turnSeatIndex === seat.seatIndex}
-              isMe={seat.clientId === myClientId}
-              canViewerKick={isSeatedHere}
-              clockOffsetMs={clockOffsetMs}
-              turnTimerSec={roomState.config.turnTimerSec}
-              onKick={(si) => onKickPlayer(board.boardId, si)}
-              reaction={reactionFor(seat)}
-              compact
-            />
-          ))}
-        </div>
+      <div className="flex-1 min-h-0 flex flex-col justify-between lg:justify-center lg:flex-row items-stretch gap-1 lg:gap-4 px-0.5 sm:px-4 pb-2 max-w-[1520px] w-full mx-auto relative z-10">
+        {anyKickable && (
+          <div className="lg:hidden flex justify-center shrink-0">
+            <button
+              type="button"
+              onClick={() => setPlayersOpen(true)}
+              className="h-7 px-3 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer animate-pulse"
+            >
+              Player missed 2 turns — Tap to Kick
+            </button>
+          </div>
+        )}
 
         {rail(leftSeats, true)}
 
-        {/* Center Hero Board — fills maximum square width/height on mobile */}
+        {/* Center Hero Board — fills maximum available width/height on mobile */}
         <main className="flex-1 min-h-0 min-w-0 flex items-center justify-center">
           <div className="w-full h-full lg:max-h-[calc(100dvh-76px)] flex items-center justify-center">
             <LudoBoard
@@ -409,6 +425,50 @@ export function GameView({
           <ReactionsBar onSend={(em) => onSendReaction(board.boardId, em)} />
         </div>
       </div>
+
+      {/* Mobile / Tablet Players Drawer */}
+      {playersOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-2 sm:p-4"
+          onClick={() => setPlayersOpen(false)}
+        >
+          <div
+            className="w-full sm:w-80 max-h-[70dvh] flex flex-col apple-glass rounded-[24px] overflow-hidden animate-toast-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] shrink-0">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-white">
+                <Users className="w-3.5 h-3.5 text-white/60" />
+                <span>Players ({occupiedSeats.length})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlayersOpen(false)}
+                aria-label="Close players"
+                className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.16] flex items-center justify-center text-white/70 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto slim-scroll p-3 space-y-2">
+              {occupiedSeats.map((seat) => (
+                <PlayerCard
+                  key={seat.seatIndex}
+                  seat={seat}
+                  board={board}
+                  isActive={board.status === 'playing' && board.turnSeatIndex === seat.seatIndex}
+                  isMe={seat.clientId === myClientId}
+                  canViewerKick={isSeatedHere}
+                  clockOffsetMs={clockOffsetMs}
+                  turnTimerSec={roomState.config.turnTimerSec}
+                  onKick={(si) => onKickPlayer(board.boardId, si)}
+                  reaction={reactionFor(seat)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile / Laptop Slide-up Chat Drawer */}
       {chatOpen && (

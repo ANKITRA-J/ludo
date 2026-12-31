@@ -467,8 +467,7 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
       finishSlots,
     });
 
-    // FULL-FILL SEAMLESS PIE-SLICE TRIANGLE WEDGE between arm a and arm a+1!
-    // Apex kisses the exact centerPolygon vertex; sides run flush along both arm tracks out to the circular rim arc!
+    // Straight-edged polygon wedge (classic crisp hexagon / octagon Ludo yard)
     const apex = centerPolygon[a];
     const leftOuter = {
       x: center.x + u.x * rEnd + t.x * halfArm,
@@ -481,7 +480,7 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
     const wedgePathD = [
       `M ${apex.x.toFixed(2)} ${apex.y.toFixed(2)}`,
       `L ${leftOuter.x.toFixed(2)} ${leftOuter.y.toFixed(2)}`,
-      `A ${rCorner.toFixed(2)} ${rCorner.toFixed(2)} 0 0 1 ${rightOuter.x.toFixed(2)} ${rightOuter.y.toFixed(2)}`,
+      `L ${rightOuter.x.toFixed(2)} ${rightOuter.y.toFixed(2)}`,
       'Z',
     ].join(' ');
 
@@ -493,17 +492,24 @@ function buildRadialBoard(seatsPerBoard: 6 | 8): BoardGeometry {
     const safeRadius = N === 6 ? Math.max(60, inscribedRadius - 9) : Math.max(46, inscribedRadius - 6);
     const yc: Point = { x: center.x + wu.x * rYard, y: center.y + wu.y * rYard };
 
-    // 4 token pedestal slots aligned cleanly along the wedge axes inside the dark well
-    const slotOffset = N === 6 ? Math.min(28, safeRadius * 0.44) : 19;
-    const slots: Point[] = [
-      { x: yc.x - wu.x * slotOffset - wt.x * slotOffset, y: yc.y - wu.y * slotOffset - wt.y * slotOffset },
-      { x: yc.x - wu.x * slotOffset + wt.x * slotOffset, y: yc.y - wu.y * slotOffset + wt.y * slotOffset },
-      { x: yc.x + wu.x * slotOffset - wt.x * slotOffset, y: yc.y + wu.y * slotOffset - wt.y * slotOffset },
-      { x: yc.x + wu.x * slotOffset + wt.x * slotOffset, y: yc.y + wu.y * slotOffset + wt.y * slotOffset },
-    ];
+    // Classic 3-across + 1-tip pin layout inside the white inner triangle well
+    const slots: Point[] = N === 6
+      ? [
+          { x: center.x + wu.x * 352 - wt.x * 44, y: center.y + wu.y * 352 - wt.y * 44 },
+          { x: center.x + wu.x * 352, y: center.y + wu.y * 352 },
+          { x: center.x + wu.x * 352 + wt.x * 44, y: center.y + wu.y * 352 + wt.y * 44 },
+          { x: center.x + wu.x * 304, y: center.y + wu.y * 304 },
+        ]
+      : [
+          { x: center.x + wu.x * 390 - wt.x * 28, y: center.y + wu.y * 390 - wt.y * 28 },
+          { x: center.x + wu.x * 390, y: center.y + wu.y * 390 },
+          { x: center.x + wu.x * 390 + wt.x * 28, y: center.y + wu.y * 390 + wt.y * 28 },
+          { x: center.x + wu.x * 348, y: center.y + wu.y * 348 },
+        ];
 
-    // Inner-throat badge sits right inside the filled colored triangle with clean margins on ALL sides!
-    const badgeR = N === 6 ? 242 : 288;
+    // Outer flat chord midpoint for the integrated edge nameplate tab
+    const edgeMidR = rEnd * Math.cos(Math.PI / N) + halfArm * Math.sin(Math.PI / N);
+    const badgeR = edgeMidR + (N === 6 ? 13 : 11);
     yards.push({
       seatIndex: a,
       armIndex: a,
