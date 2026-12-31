@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { BoardSeat, ReactionMessage, RoomState } from '../types/game';
 import { getSeatColor } from '../game/colors';
-import { rollAssist, rollId } from '../game/rules';
+import { rollId } from '../game/rules';
 import { buildInviteUrl } from '../net/roomUrl';
 import { turnId } from '../net/sync';
 import { LudoBoard } from './LudoBoard';
@@ -168,8 +168,6 @@ export function GameView({
     );
 
   const forcedMove = board.autoPlayPendingAtMs !== null && board.legalMoves.length === 1;
-  const assist = isMyTurnToRoll && rollAssist(board, roomState.config.diceMode);
-  const rollLabel = assist === 'crossing' ? 'Roll · 2× chance of 6' : assist === 'base' ? 'Roll · Base bonus' : 'Roll dice';
   const progress = !dieSpinning && !forcedMove && board.autoPlayPendingAtMs !== null
     ? <AutoProgress key={currentRoll} due={board.autoPlayPendingAtMs} offset={clockOffsetMs} />
     : null;
@@ -191,7 +189,7 @@ export function GameView({
       : board.autoPlayPendingAtMs !== null
       ? 'Auto-playing…'
       : isMyTurnToRoll
-      ? assist ? rollLabel : 'Tap center die to roll'
+      ? 'Tap center die to roll'
       : activeSeat
       ? `${activeSeat.emoji} ${activeSeat.name}’s turn`
       : '';
@@ -377,7 +375,7 @@ export function GameView({
               className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl text-sm font-bold text-[#070c1b] active:scale-[.98] transition-transform"
               style={{ backgroundColor: activeColor.light, boxShadow: `0 4px 24px -6px ${activeColor.glow}` }}
             >
-              <Dices className="w-5 h-5" /> {requestingRoll ? 'Rolling…' : rollLabel}
+              <Dices className="w-5 h-5" /> {requestingRoll ? 'Rolling…' : 'Roll dice'}
             </button>
           ) : (
             <div role="status" className="relative overflow-hidden flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"

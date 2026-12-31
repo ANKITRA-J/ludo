@@ -3,7 +3,8 @@ import { Check, Copy, Crown, Eye, LogOut, Play, Share2 } from 'lucide-react';
 import type { RoomConfig, RoomState, SeatCapacity, TokenCount } from '../types/game';
 import { getSeatColor, getSeatColorIndex } from '../game/colors';
 import { buildInviteUrl } from '../net/roomUrl';
-import { DiceRules } from './DiceRules';
+
+const selectClass = 'min-w-0 bg-white/[0.08] border border-white/[0.08] rounded-xl px-1 sm:px-2.5 py-1.5 text-[12px] font-semibold cursor-pointer';
 
 interface LobbyViewProps {
   roomState: RoomState;
@@ -35,6 +36,7 @@ export function LobbyView({
   const board = roomState.boards[0];
   const filled = board.seats.filter((s) => s !== null).length;
   const canStart = filled >= 2;
+  const diceMode = roomState.config.diceMode ?? 'classic';
 
   const copyLink = async () => {
     try {
@@ -84,7 +86,7 @@ export function LobbyView({
       </header>
 
       <div className="flex-1 overflow-y-auto slim-scroll px-4 pb-6 flex items-center justify-center">
-        <div className="w-full max-w-[540px] apple-glass rounded-[30px] p-5 sm:p-7 space-y-5 my-auto">
+        <div className="w-full max-w-[540px] apple-glass rounded-[30px] px-3 py-5 min-[360px]:px-5 sm:p-7 space-y-5 my-auto">
           {/* Invite Link Pill */}
           <div className="flex items-center gap-2 p-1.5 pl-3.5 rounded-2xl bg-black/35 border border-white/[0.08]">
             <div className="flex-1 min-w-0 font-mono text-[12px] text-white/75 truncate">
@@ -112,60 +114,48 @@ export function LobbyView({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold text-white">
-              {filled}/{board.seatsPerBoard} Players
-            </span>
-
-            {isHost ? (
-              <div className="flex items-center gap-1.5">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-white">
+                {filled}/{board.seatsPerBoard} Players
+              </span>
+              <span className="text-[12px] text-white/60">
+                {!isHost && `${board.tokensPerPlayer} pieces · ${diceMode === 'balanced' ? 'Balanced' : 'Classic'} dice · `}
+                {roomState.config.turnTimerSec}s per turn
+              </span>
+            </div>
+            {isHost && (
+              <div className="grid grid-cols-[1.1fr_1fr_1.2fr] gap-1.5">
                 <select
+                  className={selectClass}
                   aria-label="Players"
                   value={roomState.config.seatsPerBoard}
                   onChange={(e) => onUpdateConfig({ seatsPerBoard: Number(e.target.value) as SeatCapacity })}
-                  className="bg-white/[0.08] border border-white/[0.08] rounded-xl px-2.5 py-1 text-[12px] font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   {[2, 4, 6, 8].map((s) => (
                     <option key={s} value={s}>{s} players</option>
                   ))}
                 </select>
                 <select
+                  className={selectClass}
                   aria-label="Pieces per player"
                   value={roomState.config.tokensPerPlayer}
                   onChange={(e) => onUpdateConfig({ tokensPerPlayer: Number(e.target.value) as TokenCount })}
-                  className="bg-white/[0.08] border border-white/[0.08] rounded-xl px-2.5 py-1 text-[12px] font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   <option value={4}>4 pieces</option>
                   <option value={2}>2 quick</option>
                 </select>
-              </div>
-            ) : (
-              <span className="text-[12px] text-white/45">
-                {board.tokensPerPlayer} pieces · {roomState.config.turnTimerSec}s
-              </span>
-            )}
-          </div>
-
-          <div className="rounded-2xl bg-black/20 border border-white/[0.08] px-3 py-2.5">
-            <div className="flex items-center justify-between text-[12px] font-semibold">
-              <span>Dice rules</span>
-              {isHost ? (
                 <select
+                  className={selectClass}
                   aria-label="Dice rules"
-                  value={roomState.config.diceMode ?? 'classic'}
+                  value={diceMode}
                   onChange={(e) => onUpdateConfig({ diceMode: e.target.value === 'balanced' ? 'balanced' : 'classic' })}
-                  className="bg-white/[0.08] border border-white/[0.08] rounded-xl px-2.5 py-1 cursor-pointer"
                 >
                   <option value="balanced">Balanced</option>
                   <option value="classic">Classic</option>
                 </select>
-              ) : (
-                <span className="text-emerald-300">{roomState.config.diceMode === 'balanced' ? 'Balanced' : 'Classic'}</span>
-              )}
-            </div>
-            <p className="mt-1.5 text-[12px] text-white/65">
-              <DiceRules mode={roomState.config.diceMode} />
-            </p>
+              </div>
+            )}
           </div>
 
           {/* Seat Grid */}
