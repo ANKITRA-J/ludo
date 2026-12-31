@@ -3,8 +3,10 @@ import test from 'node:test';
 import { getBoardGeometry, getGlobalTrackIndex } from '../src/game/boardGeometry.ts';
 import {
   ROLL_DURATION_MS, advanceTurn, applyDiceRollToBoard, applyTokenMoveToBoard, applyTurnTimeoutToBoard,
-  createRoomState, createSeat, getLegalTokenMoves, moveInRoom, pushBoardEvent, pushChatSystem, rollId,
+  createRoomState, createSeat, getLegalTokenMoves, moveInRoom, pushBoardEvent, pushChatSystem, rollId, rollAssist,
 } from '../src/game/rules.ts';
+import { rollStats } from '../src/game/rollStats.ts';
+import { computeFairDieRoll, createRollCommitment, generateSeed, verifyRollRecord } from '../src/game/fairDice.ts';
 import { layoutTokens } from '../src/game/tokenLayout.ts';
 import {
   isCurrentTurn, newerState, nextHost, rebaseDeadlines, recoveryMode, mergeUpdate, stateMessage, turnId,
@@ -77,6 +79,8 @@ for (const capacity of [2, 4, 6, 8]) {
     }
     assert.equal(board.status, 'finished');
     assert.equal(new Set(board.finishOrder).size, capacity);
+    assert.equal(board.rollCounts.flat().reduce((a, c) => a + c), board.rollSeq);
+    for (const seat of board.seats) assert.equal(board.rollCounts[seat.seatIndex][5], seat.sixesRolled);
   });
 }
 
@@ -207,13 +211,13 @@ test('a provisional host yields to the live room without letting old snapshots u
   assert.equal(newerState({ ...solo, hostEpoch: 3 }, active), false);
 });
 
-test('players can pick a base pawn after landing and only forced moves get a deadline', () => {
+test('forced moves are quick and equivalent pawns keep a manual selection window', () => {
   const state = room();
   const board = state.boards[0];
   const start = 1000;
   applyDiceRollToBoard(board, 0, 6, 20, true, start);
-  assert.equal(board.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 1500);
-  assert.ok(moveInRoom(state, board, 3, start + ROLL_DURATION_MS + 1300, false));
+  assert.equal(board.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 1100);
+  assert.ok(moveInRoom(state, board, 3, start + ROLL_DURATION_MS + 900, false));
   assert.deepEqual(board.seats[0].tokens, [-1, -1, -1, 0]);
   assert.equal(board.autoPlayPendingAtMs, null);
   applyDiceRollToBoard(board, 0, 6, 20, true, 3200);
@@ -221,7 +225,135 @@ test('players can pick a base pawn after landing and only forced moves get a dea
   const other = room().boards[0];
   other.seats[0].tokens[0] = 1;
   applyDiceRollToBoard(other, 0, 2, 20, true, start);
-  assert.equal(other.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 700);
+  assert.equal(other.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 120);
+  const stack = room().boards[0];
+  stack.seats[0].tokens = [1, 1, -1, -1];
+  applyDiceRollToBoard(stack, 0, 3, 20, true, start);
+  assert.equal(stack.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 700);
+  const last = room().boards[0];
+  last.seats[0].tokens = [56, 56, 56, -1];
+  applyDiceRollToBoard(last, 0, 6, 20, true, start);
+  assert.equal(last.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 120);
+});
+
+test('Classic records stay compatible and both Balanced assists replay from recorded inputs', async () => {
+  const expected = [4, 1, 6, 6, 4, 1, 5, 4];
+  const crossed = [6, 5, 4, 4, 6, 5, 3, 4];
+  for (const [seatIndex, face] of expected.entries()) {
+    assert.equal(await computeFairDieRoll('test-seed', 'test-nonce', seatIndex + 1, seatIndex), face);
+    assert.equal(await computeFairDieRoll('test-seed', 'test-nonce', seatIndex + 1, seatIndex, 'crossing'), crossed[seatIndex]);
+    for (const assist of [undefined, 'crossing', 'base']) {
+      const { seed, commitHash } = await createRollCommitment();
+      const clientNonce = generateSeed(12);
+      const value = await computeFairDieRoll(seed, clientNonce, 3, seatIndex, assist);
+      assert.ok(Number.isInteger(value) && value >= 1 && value <= 6);
+      if (assist === 'base') assert.equal(value, 6);
+      const rec = { hostSeed: seed, commitHash, seatIndex, clientNonce, rollSeq: 3, value, assist };
+      const result = await verifyRollRecord(rec);
+      assert.ok(result.commitOk && result.valueOk);
+      assert.equal((await verifyRollRecord({ ...rec, value: value % 6 + 1 })).valueOk, false);
+    }
+  }
+});
+
+test('only a player stuck in base gets a guaranteed sixth roll, including after captures', () => {
+  const b = room(2).boards[0];
+  const seat = b.seats[0];
+  seat.tokens = [-1, 56, 56, 56];
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(rollAssist(b, 'balanced'), undefined);
+    applyDiceRollToBoard(b, 0, i, 20, true, i);
+    advanceTurn(b, 20, i + 1000);
+    assert.equal(rollAssist(b, 'balanced'), undefined);
+    advanceTurn(b, 20, i + 2000);
+  }
+  seat.startCrossed = true;
+  assert.equal(rollAssist(b, 'balanced'), 'base');
+  assert.equal(rollAssist(b, 'classic'), undefined);
+  assert.equal(rollAssist(b), undefined);
+  applyDiceRollToBoard(b, 0, 6, 20, true, 3000);
+  assert.ok(applyTokenMoveToBoard(b, 0, 0, 20, 4000, true));
+  assert.equal(rollAssist(b, 'balanced'), undefined);
+  assert.equal(seat.baseMisses, 0);
+  seat.tokens = [2, -1, -1, -1];
+  applyDiceRollToBoard(b, 0, 3, 20, true, 5000);
+  assert.equal(seat.baseMisses, 0);
+  assert.ok(applyTokenMoveToBoard(b, 0, 0, 20, 6000, true));
+  b.seats[1].tokens[0] = 28;
+  applyDiceRollToBoard(b, 1, 3, 20, true, 7000);
+  assert.ok(applyTokenMoveToBoard(b, 1, 0, 20, 8000, true));
+  assert.equal(seat.tokens[0], -1);
+  assert.equal(seat.baseMisses, 0);
+});
+
+test('start tile boosts apply once on landing or crossing, including wraparound and host sync', () => {
+  for (const n of [2, 4, 6, 8]) {
+    const geom = getBoardGeometry(n);
+    for (let mover = 0; mover < n; mover++) {
+      const target = (mover + 1) % n;
+      const distance = (geom.startIndexBySeat[target] - geom.startIndexBySeat[mover] + geom.totalTrack) % geom.totalTrack;
+      for (const offset of [-1, 0, 1, 3]) {
+        const state = room(n);
+        const next = structuredClone(state);
+        const b = next.boards[0];
+        b.turnSeatIndex = mover;
+        b.seats[mover].tokens[0] = distance - 3 + offset;
+        applyDiceRollToBoard(b, mover, 3, 20, true, 1000);
+        assert.ok(applyTokenMoveToBoard(b, mover, 0, 20, 2000, true));
+        next.version++;
+        const peer = mergeUpdate(state, stateMessage(state, next)).boards[0];
+        assert.equal(peer.turnSeatIndex, target);
+        assert.equal(rollAssist(peer, 'balanced'), [0, 1].includes(offset) ? 'crossing' : undefined);
+        assert.equal(rollAssist(peer, 'classic'), undefined);
+        applyDiceRollToBoard(peer, target, 6, 20, true, 3000);
+        assert.ok(applyTokenMoveToBoard(peer, target, 0, 20, 4000, true));
+        assert.equal(rollAssist(peer, 'balanced'), undefined);
+      }
+    }
+  }
+});
+
+test('crossings persist through other turns without stacking or boosting empty bases', () => {
+  for (const hasBase of [true, false]) {
+    const b = room(4).boards[0];
+    if (!hasBase) b.seats[2].tokens = [0, 4, 5, 6];
+    // Pass seat 2 at index 26, landing on separate squares to avoid a capture bonus.
+    for (const player of [0, 1]) {
+      b.seats[player].tokens[0] = 25 - 13 * player;
+      applyDiceRollToBoard(b, player, 2 + player, 20, true, 100);
+      assert.ok(applyTokenMoveToBoard(b, player, 0, 20, 1000, true));
+      assert.equal(b.seats[2].startCrossed, hasBase);
+    }
+    assert.equal(b.turnSeatIndex, 2);
+    assert.equal(rollAssist(b, 'balanced'), hasBase ? 'crossing' : undefined);
+    applyDiceRollToBoard(b, 2, 2, 20, true, 2000);
+    assert.equal(rollAssist(b, 'balanced'), undefined);
+  }
+});
+
+test('match counts outlive the 80-roll proof window and never include an in-flight result', () => {
+  const b = room(2).boards[0];
+  const original = b.rollCounts;
+  for (let rollSeq = 1; rollSeq <= 100; rollSeq++) {
+    const seatIndex = rollSeq % 2;
+    const value = rollSeq === 1 || rollSeq === 100 ? 6 : 2;
+    applyDiceRollToBoard(b, seatIndex, value, 20, true, rollSeq);
+    b.fairnessLog = [...b.fairnessLog, { rollSeq, seatIndex, value }].slice(-80);
+  }
+  assert.equal(original.flat().reduce((a, c) => a + c), 0);
+  const spinning = rollStats(b, true);
+  assert.equal(spinning.total, 99);
+  assert.equal(spinning.logs[0].rollSeq, 99);
+  assert.equal(spinning.players[0].counts[5], 0);
+  const complete = rollStats(b, false);
+  assert.equal(complete.logs.length, 80);
+  assert.equal(complete.fullMatch, true);
+  assert.equal(complete.total, 100);
+  for (const player of complete.players) assert.deepEqual(player.counts, [0, 49, 0, 0, 0, 1]);
+  const legacy = rollStats({ ...b, rollCounts: undefined }, false);
+  assert.equal(legacy.fullMatch, false);
+  assert.equal(legacy.players[1].counts[5], 0);
+  assert.equal(rollStats(room().boards[0], false).players.length, 0);
 });
 
 test('automatic and manual captures return pieces and explain the move in chat exactly once', () => {

@@ -1,6 +1,8 @@
 import type {
   BoardSeat,
   BoardState,
+  DiceMode,
+  RollAssist,
   RoomConfig,
   RoomState,
   SeatCapacity,
@@ -10,11 +12,14 @@ import { getBoardGeometry, getGlobalTrackIndex } from './boardGeometry.ts';
 import { getSeatColorIndex } from './colors.ts';
 
 export const ROLL_DURATION_MS = 500;
-// Include time for both the roll update and the player's tap to travel.
-export const AUTO_PLAY_DELAY_MS = ROLL_DURATION_MS + 700;
-export const AUTO_OPEN_FROM_BASE_DELAY_MS = ROLL_DURATION_MS + 1500;
-export const NO_MOVE_PASS_DELAY_MS = ROLL_DURATION_MS + 360;
+// A forced move needs only a beat after landing. Identical pawns still
+// need a selection window, including time for a tap to reach the host.
+export const AUTO_PLAY_DELAY_MS = ROLL_DURATION_MS + 120;
+export const AUTO_STACK_DELAY_MS = ROLL_DURATION_MS + 700;
+export const AUTO_OPEN_FROM_BASE_DELAY_MS = ROLL_DURATION_MS + 1100;
+export const NO_MOVE_PASS_DELAY_MS = ROLL_DURATION_MS + 240;
 export const MAX_FAIRNESS_LOG = 80;
+export const BASE_ROLL_LIMIT = 6;
 export const MAX_CHAT_HISTORY = 80;
 export const MAX_BOARD_EVENTS = 24;
 export const MISSES_TO_UNLOCK_KICK = 2;
@@ -46,6 +51,7 @@ export function createEmptyBoard(
     consecutiveSixes: 0,
     turnDeadlineMs: 0,
     nextCommitHash,
+    rollCounts: Array.from({ length: seatsPerBoard }, () => [0, 0, 0, 0, 0, 0]),
     fairnessLog: [],
     lastMove: null,
     finishOrder: [],
@@ -126,6 +132,8 @@ export function createSeat(
     finishRank: null,
     captures: 0,
     sixesRolled: 0,
+    baseMisses: 0,
+    startCrossed: false,
     joinedAt: now,
     connected: true,
     disconnectedAtMs: null,
@@ -344,6 +352,20 @@ export function advanceTurn(
   board.turnDeadlineMs = now + turnTimerSec * 1000;
 }
 
+function waitingInBase(board: BoardState, seat: BoardSeat): boolean {
+  const { winProgress } = getBoardGeometry(board.seatsPerBoard);
+  return seat.tokens.includes(-1) && seat.tokens.every(p => p === -1 || p === winProgress);
+}
+
+// Decide the odds from the position before drawing the roll. A crossing
+// lasts until that player's next roll, even if other players move first.
+export function rollAssist(board: BoardState, mode?: DiceMode): RollAssist | undefined {
+  const seat = board.seats[board.turnSeatIndex];
+  if (mode !== 'balanced' || !seat || !seat.tokens.includes(-1)) return;
+  if (seat.baseMisses >= BASE_ROLL_LIMIT - 1 && waitingInBase(board, seat)) return 'base';
+  if (seat.startCrossed) return 'crossing';
+}
+
 export function applyDiceRollToBoard(
   board: BoardState,
   seatIndex: number,
@@ -357,6 +379,15 @@ export function applyDiceRollToBoard(
 
   board.diceValue = diceValue;
   board.rollSeq += 1;
+  seat.startCrossed = false;
+  seat.baseMisses = diceValue !== 6 && waitingInBase(board, seat) ? (seat.baseMisses ?? 0) + 1 : 0;
+  // Copy on write so a roll cannot change an earlier room snapshot. Count
+  // passes and third sixes as rolls too, before either can return early.
+  if (board.rollCounts) {
+    board.rollCounts = board.rollCounts.map((counts, i) => i === seatIndex
+      ? counts.map((count, face) => face + 1 === diceValue ? count + 1 : count)
+      : counts);
+  }
   board.legalMoves = [];
   board.autoPlayPendingAtMs = null;
   board.autoPlayTokenIndex = null;
@@ -393,8 +424,9 @@ export function applyDiceRollToBoard(
     const isOpeningFromBase = seat.tokens[auto.tokenIndex] === -1;
     board.autoPlayTokenIndex = auto.tokenIndex;
     board.autoPlayReason = auto.reason;
-    board.autoPlayPendingAtMs =
-      now + (isOpeningFromBase ? AUTO_OPEN_FROM_BASE_DELAY_MS : AUTO_PLAY_DELAY_MS);
+    const delay = legal.length === 1 ? AUTO_PLAY_DELAY_MS
+      : isOpeningFromBase ? AUTO_OPEN_FROM_BASE_DELAY_MS : AUTO_STACK_DELAY_MS;
+    board.autoPlayPendingAtMs = now + delay;
   }
 }
 
@@ -421,6 +453,18 @@ export function applyTokenMoveToBoard(
 
   seat.tokens[tokenIndex] = toProgress;
   board.moveSeq += 1;
+
+  // Only newly traversed track squares count, including the landing tile.
+  // A start is safe, so a crossing can help without ever causing a capture.
+  for (let p = fromProgress + 1; p <= toProgress; p++) {
+    const tile = getGlobalTrackIndex(geom, seatIndex, p);
+    if (tile === null) break;
+    const owner = geom.startIndexBySeat.indexOf(tile);
+    const other = board.seats[owner];
+    if (owner !== seatIndex && other?.status === 'active' && other.tokens.includes(-1)) {
+      other.startCrossed = true;
+    }
+  }
 
   // Check captures
   const captured = resolveCaptures(board, seatIndex, toProgress);

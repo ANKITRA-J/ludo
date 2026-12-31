@@ -27,6 +27,7 @@ import {
   defaultPlayerName,
   pushBoardEvent,
   pushChatSystem,
+  rollAssist,
 } from '../game/rules';
 import {
   computeFairDieRoll,
@@ -583,10 +584,11 @@ export function useRoomController() {
             if (!currentSeed) return;
             const commitHashBefore = board.nextCommitHash;
             const nextRollSeq = board.rollSeq + 1;
+            const assist = rollAssist(board, current.config.diceMode);
 
             const [nextCommit, diceValue] = await Promise.all([
               createRollCommitment(),
-              computeFairDieRoll(currentSeed, action.clientNonce, nextRollSeq, activeSeat.seatIndex),
+              computeFairDieRoll(currentSeed, action.clientNonce, nextRollSeq, activeSeat.seatIndex, assist),
             ]);
 
             // Publish the new seed only if this exact roll is still valid.
@@ -607,6 +609,7 @@ export function useRoomController() {
               rollSeq: nextRollSeq,
               seatIndex: ns.seatIndex,
               rollerName: ns.name,
+              assist,
               value: diceValue,
               commitHash: commitHashBefore,
               hostSeed: currentSeed,
@@ -712,6 +715,8 @@ export function useRoomController() {
                 finishRank: null,
                 captures: 0,
                 sixesRolled: 0,
+                baseMisses: 0,
+                startCrossed: false,
                 disconnectedAtMs: null,
               };
             });

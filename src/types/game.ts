@@ -4,6 +4,8 @@ export type TokenCount = 2 | 4;
 export type TurnTimerSeconds = 15 | 20 | 30;
 export type RoomPhase = 'lobby' | 'playing' | 'finished';
 export type TurnPhase = 'await_roll' | 'await_move' | 'finished';
+export type DiceMode = 'classic' | 'balanced';
+export type RollAssist = 'base' | 'crossing';
 
 export interface PlayerProfile {
   clientId: string;
@@ -17,6 +19,8 @@ export interface RoomConfig {
   tokensPerPlayer: TokenCount;
   turnTimerSec: TurnTimerSeconds;
   allowThreeSixesPenalty: boolean;
+  /** Rooms created before Balanced dice use Classic odds. */
+  diceMode?: DiceMode;
 }
 
 export interface BoardSeat {
@@ -36,6 +40,8 @@ export interface BoardSeat {
   finishRank: number | null;
   captures: number;
   sixesRolled: number;
+  baseMisses: number;
+  startCrossed: boolean;
   joinedAt: number;
   connected: boolean;
   disconnectedAtMs?: number | null;
@@ -46,6 +52,7 @@ export interface DiceRollRecord {
   rollSeq: number;
   seatIndex: number;
   rollerName: string;
+  assist?: RollAssist;
   value: number;
   commitHash: string;
   hostSeed: string;
@@ -91,8 +98,10 @@ export interface BoardState {
   consecutiveSixes: number;
   /** When the current turn expires (host epoch ms) */
   turnDeadlineMs: number;
-  /** Commit hash for the NEXT roll on this board (provably fair) */
+  /** Commitment to the host seed for the next roll on this board. */
   nextCommitHash: string;
+  /** Per-seat face counts for the whole match. Older hosts only send recent proofs. */
+  rollCounts?: number[][];
   /** Previous roll reveal history (kept capped at last 80 rolls for fast sync) */
   fairnessLog: DiceRollRecord[];
   lastMove: LastMoveInfo | null;

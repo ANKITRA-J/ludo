@@ -13,6 +13,7 @@ interface LudoBoardProps {
   myClientId: string;
   clockOffsetMs: number;
   dieSpinning: boolean;
+  requestingRoll: boolean;
   onRollSettled: () => void;
   turnTimerSec: number;
   onRollDice: () => void;
@@ -25,6 +26,7 @@ export function LudoBoard({
   myClientId,
   clockOffsetMs,
   dieSpinning,
+  requestingRoll,
   onRollSettled,
   turnTimerSec,
   onRollDice,
@@ -149,8 +151,9 @@ export function LudoBoard({
   const arenaPx = Math.max(26, Math.round((resolvedSide - 16) * (arenaDiameterPct / 100)));
   const cubePx = Math.round(arenaPx * (geom.isClassicSquare ? 0.64 : 0.54));
 
+  const forcedMove = board.autoPlayPendingAtMs !== null && board.legalMoves.length === 1;
   const diceLabel =
-    board.status === 'finished' || dieSpinning
+    board.status === 'finished' || dieSpinning || requestingRoll || forcedMove
       ? undefined
       : isMyTurnToRoll
       ? 'Roll'
@@ -419,14 +422,14 @@ export function LudoBoard({
             );
           })}
 
-          {/* Sculpted Glossy 3D Lacquered Pawns (rAF Direct-DOM animated!) */}
+          {/* The outer group owns each confirmed position during animation. */}
           {renderTokens.map((tok) => {
             const seat = board.seats[tok.seatIndex];
             if (!seat) return null;
             const col = getSeatColor(seat.colorIndex);
             const isLegal = tok.seatIndex === board.turnSeatIndex && legalSet.has(tok.tokenIndex);
             const isAutoTarget =
-              !isLegal && !dieSpinning &&
+              !isLegal && !dieSpinning && !forcedMove &&
               board.autoPlayPendingAtMs !== null &&
               tok.seatIndex === board.turnSeatIndex &&
               board.autoPlayTokenIndex === tok.tokenIndex;
@@ -463,7 +466,7 @@ export function LudoBoard({
                 }}>
                   <ellipse cy={r * 0.55} rx={r * 0.98} ry={r * 0.66} fill="#000" opacity=".56" />
                   <circle r={r * 1.4} fill={`url(#halo-${board.boardId}-${tok.seatIndex})`} />
-                  {isLegal && (
+                  {isLegal && !forcedMove && (
                     <circle
                       cx="0"
                       cy="0"
@@ -496,8 +499,8 @@ export function LudoBoard({
                     cy="0"
                     r={r}
                     fill="#ffffff"
-                    stroke={isLegal ? '#fff7a0' : '#06091c'}
-                    strokeWidth={isLegal ? 3.5 : 1.5}
+                    stroke={isLegal && !forcedMove ? '#fff7a0' : '#06091c'}
+                    strokeWidth={isLegal && !forcedMove ? 3.5 : 1.5}
                   />
 
                   {/* Glossy domed enamel body */}
@@ -537,6 +540,7 @@ export function LudoBoard({
           <Dice3D
             value={board.diceValue ?? board.fairnessLog.at(-1)?.value ?? null}
             spinning={dieSpinning}
+            requesting={requestingRoll}
             onRollSettled={onRollSettled}
             rollSeq={board.rollSeq}
             accentColor={activeColor.light}

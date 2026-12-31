@@ -1,11 +1,7 @@
-/**
- * Provably Fair Commit-Reveal Dice Generator
- * - Uses Web Crypto SHA-256 + CSPRNG (crypto.getRandomValues)
- * - Unbiased rejection sampling (zero modulo bias)
- * - Neither the host nor the rolling player can predict or manipulate the roll!
- */
+import type { RollAssist } from '../types/game';
 
-const UINT32_LIMIT = 4294967292; // largest multiple of 6 <= 2^32
+const UINT32_RANGE = 2 ** 32;
+const encoder = new TextEncoder();
 
 export function generateSeed(bytes = 16): string {
   const buf = new Uint8Array(bytes);
@@ -14,8 +10,7 @@ export function generateSeed(bytes = 16): string {
 }
 
 export async function sha256Hex(input: string): Promise<string> {
-  const enc = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest('SHA-256', enc);
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(input));
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -26,30 +21,34 @@ export async function createRollCommitment(): Promise<{ seed: string; commitHash
 }
 
 /**
- * Derive a provably uniform die value in 1..6 from hostSeed + clientNonce + seatIndex + rollSeq
- * using rejection sampling across SHA-256 32-bit chunks (re-hashing if needed).
- * Per-seat domain separation keeps each player's random roll stream completely independent.
+ * Replay a roll from the committed seed, player nonce, seat, sequence and
+ * announced rule. Classic and unassisted rolls have six equal outcomes.
  */
 export async function computeFairDieRoll(
   hostSeed: string,
   clientNonce: string,
   rollSeq: number,
   seatIndex = 0,
+  assist?: RollAssist,
 ): Promise<number> {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const hex = await sha256Hex(`${hostSeed}:${clientNonce}:${seatIndex}:${rollSeq}:${attempt}`);
-    for (let offset = 0; offset <= hex.length - 8; offset += 8) {
-      const val = parseInt(hex.slice(offset, offset + 8), 16) >>> 0;
-      if (val < UINT32_LIMIT) {
-        return (val % 6) + 1;
-      }
+  if (assist === 'base') return 6;
+  // Crossing uses 15 equally likely slots. Faces 1–5 get two each, and
+  // the remaining five slots give a six. Discard incomplete groups.
+  const slots = assist === 'crossing' ? 15 : 6;
+  const limit = UINT32_RANGE - UINT32_RANGE % slots;
+  // Big-endian words preserve existing records without a hex round trip.
+  // Always retry from the recorded inputs, even if every word is rejected.
+  for (let attempt = 0; ; attempt++) {
+    const input = encoder.encode(`${hostSeed}:${clientNonce}:${seatIndex}:${rollSeq}:${attempt}`);
+    const words = new DataView(await crypto.subtle.digest('SHA-256', input));
+    for (let offset = 0; offset < words.byteLength; offset += 4) {
+      const val = words.getUint32(offset);
+      if (val >= limit) continue;
+      const slot = val % slots;
+      if (assist !== 'crossing') return slot + 1;
+      return slot < 10 ? slot % 5 + 1 : 6;
     }
   }
-  const arr = new Uint32Array(1);
-  do {
-    crypto.getRandomValues(arr);
-  } while (arr[0] >= UINT32_LIMIT);
-  return (arr[0] % 6) + 1;
 }
 
 export async function verifyRollRecord(record: {
@@ -58,6 +57,7 @@ export async function verifyRollRecord(record: {
   clientNonce: string;
   rollSeq: number;
   seatIndex?: number;
+  assist?: RollAssist;
   value: number;
 }): Promise<{ commitOk: boolean; valueOk: boolean; recomputedValue: number; recomputedCommit: string }> {
   const recomputedCommit = await sha256Hex(record.hostSeed);
@@ -66,6 +66,7 @@ export async function verifyRollRecord(record: {
     record.clientNonce,
     record.rollSeq,
     record.seatIndex ?? 0,
+    record.assist,
   );
   return {
     commitOk: recomputedCommit === record.commitHash,
@@ -80,6 +81,6 @@ export function csprngDieFallback(): number {
   const arr = new Uint32Array(1);
   do {
     crypto.getRandomValues(arr);
-  } while (arr[0] >= UINT32_LIMIT);
+  } while (arr[0] >= UINT32_RANGE - UINT32_RANGE % 6);
   return (arr[0] % 6) + 1;
 }

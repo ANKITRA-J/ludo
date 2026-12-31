@@ -3,6 +3,7 @@ import { Check, Copy, Crown, Eye, LogOut, Play, Share2 } from 'lucide-react';
 import type { RoomConfig, RoomState, SeatCapacity, TokenCount } from '../types/game';
 import { getSeatColor, getSeatColorIndex } from '../game/colors';
 import { buildInviteUrl } from '../net/roomUrl';
+import { DiceRules } from './DiceRules';
 
 interface LobbyViewProps {
   roomState: RoomState;
@@ -143,6 +144,28 @@ export function LobbyView({
                 {board.tokensPerPlayer} pieces · {roomState.config.turnTimerSec}s
               </span>
             )}
+          </div>
+
+          <div className="rounded-2xl bg-black/20 border border-white/[0.08] px-3 py-2.5">
+            <div className="flex items-center justify-between text-[12px] font-semibold">
+              <span>Dice rules</span>
+              {isHost ? (
+                <select
+                  aria-label="Dice rules"
+                  value={roomState.config.diceMode ?? 'classic'}
+                  onChange={(e) => onUpdateConfig({ diceMode: e.target.value === 'balanced' ? 'balanced' : 'classic' })}
+                  className="bg-white/[0.08] border border-white/[0.08] rounded-xl px-2.5 py-1 cursor-pointer"
+                >
+                  <option value="balanced">Balanced</option>
+                  <option value="classic">Classic</option>
+                </select>
+              ) : (
+                <span className="text-emerald-300">{roomState.config.diceMode === 'balanced' ? 'Balanced' : 'Classic'}</span>
+              )}
+            </div>
+            <p className="mt-1.5 text-[12px] text-white/65">
+              <DiceRules mode={roomState.config.diceMode} />
+            </p>
           </div>
 
           {/* Seat Grid */}

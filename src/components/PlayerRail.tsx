@@ -94,7 +94,7 @@ export function PlayerCard({
   return (
     <div
       ref={card}
-      className={`relative rounded-2xl transition-all duration-200 ${
+      className={`relative rounded-2xl transition-colors duration-150 ${
         compact ? 'min-w-[143px] grow px-2 py-2 shrink-0' : 'px-3 py-2.5'
       } ${
         isGone

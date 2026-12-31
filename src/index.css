@@ -102,6 +102,19 @@
   .dice-label {
     animation: reveal-label 140ms ease-out;
   }
+
+  .auto-progress {
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: currentColor;
+    transform-origin: left;
+    animation: auto-countdown linear forwards;
+  }
+}
+
+@keyframes auto-countdown {
+  to { transform: scaleX(0); }
 }
 
 @keyframes reveal-label {

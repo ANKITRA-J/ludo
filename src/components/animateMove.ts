@@ -4,6 +4,8 @@ import { clampUnit, mix, pawnPath, RETURN_MS, smooth } from '../game/motion.ts';
 import type { TokenPosition } from '../game/tokenLayout';
 import type { LastMoveInfo } from '../types/game';
 
+type Pose = Point & { lift: number; scale: number };
+
 // The outer SVG group always owns the confirmed position. A temporary inner
 // transform can travel, be interrupted, or be discarded on a missed update.
 export function animateMove(
@@ -16,7 +18,12 @@ export function animateMove(
   color: string,
 ) {
   const current = new Map<string, TokenPosition>();
+  const animations: Animation[] = [];
+  const manual: Array<(elapsed: number) => void> = [];
+  const handoff: Array<() => void> = [];
   const restore: Array<() => void> = [];
+  let clock: Animation | undefined;
+  let clockEnd = 0;
   const piece = (seat: number, token: number, progress: number) => {
     const key = `${seat}:${token}`;
     const node = nodes.get(key);
@@ -26,21 +33,57 @@ export function animateMove(
     const shadow = node.firstElementChild;
     const pose = { ...end };
     current.set(key, pose);
-    restore.push(() => {
-      node.removeAttribute('transform');
-      shadow?.removeAttribute('transform');
-    });
-    const place = (x: number, y: number, lift: number, scale: number) => {
-      pose.x = x;
-      pose.y = y - lift;
-      pose.scale = scale;
-      const dx = (pose.x - end.x) / end.scale;
-      const dy = (pose.y - end.y) / end.scale;
-      node.setAttribute('transform', `translate(${dx} ${dy}) scale(${scale / end.scale})`);
-      // The contact shadow travels along the board, independently of the lift.
-      shadow?.setAttribute('transform', `translate(0 ${lift / scale}) scale(${1 - Math.min(0.45, lift / 125)})`);
+    const play = (delay: number, duration: number, sample: (ms: number) => Pose) => {
+      const relative = (p: Pose) => ({
+        x: (p.x - end.x) / end.scale,
+        y: (p.y - p.lift - end.y) / end.scale,
+        scale: p.scale / end.scale,
+        shadowY: p.lift / p.scale,
+        shadowScale: 1 - Math.min(0.45, p.lift / 125),
+      });
+      const remember = (p: Pose) => {
+        pose.x = p.x;
+        pose.y = p.y - p.lift;
+        pose.scale = p.scale;
+      };
+
+      // Let the browser interpolate the entire path. Network events and
+      // React renders no longer have to finish before each SVG update.
+      if (typeof node.animate === 'function') {
+        const frames = Math.ceil(duration / 12);
+        const positions = Array.from({ length: frames + 1 }, (_, i) =>
+          relative(sample(duration * i / frames)));
+        const options: KeyframeAnimationOptions = { duration, delay, fill: 'both' };
+        const motion = node.animate(positions.map(p => ({
+          transform: `translate(${p.x}px, ${p.y}px) scale(${p.scale})`,
+        })), options);
+        animations.push(motion);
+        // The capture return outlasts the mover, and includes a delay.
+        if (delay + duration > clockEnd) {
+          clock = motion;
+          clockEnd = delay + duration;
+        }
+        if (shadow) animations.push(shadow.animate(positions.map(p => ({
+          transform: `translateY(${p.shadowY}px) scale(${p.shadowScale})`,
+        })), options));
+        handoff.push(() => remember(sample(Number(motion.currentTime ?? 0) - delay)));
+      } else {
+        const draw = (ms: number) => {
+          const pose = sample(ms - delay);
+          remember(pose);
+          const p = relative(pose);
+          node.setAttribute('transform', `translate(${p.x} ${p.y}) scale(${p.scale})`);
+          shadow?.setAttribute('transform', `translate(0 ${p.shadowY}) scale(${p.shadowScale})`);
+        };
+        draw(0);
+        manual.push(draw);
+        restore.push(() => {
+          node.removeAttribute('transform');
+          shadow?.removeAttribute('transform');
+        });
+      }
     };
-    return { start, end, place };
+    return { start, end, play };
   };
 
   const mover = piece(move.seatIndex, move.tokenIndex, move.fromProgress);
@@ -71,6 +114,31 @@ export function animateMove(
     return [{ ...neighbor, delay: arriving ? Math.max(0, path.duration - 145) : 0 }];
   });
 
+  mover.play(0, path.duration, ms => {
+    const p = path.sample(ms);
+    const fromScale = p.index === 0 ? mover.start.scale : 1;
+    const toScale = p.index === path.steps - 1 ? mover.end.scale : 1;
+    return { ...p, scale: mix(fromScale, toScale, p.t) + p.arc * (deploy ? 0.13 : 0.065) };
+  });
+  for (const { start, end, play, delay } of shifting) {
+    play(delay, 140, ms => {
+      const t = smooth(clampUnit(ms / 140));
+      return { x: mix(start.x, end.x, t), y: mix(start.y, end.y, t), lift: 0, scale: mix(start.scale, end.scale, t) };
+    });
+  }
+  for (const { start, end, play } of victims) {
+    const height = Math.min(60, Math.min(start.y, end.y) - geom.tokenRadius);
+    play(path.duration, RETURN_MS, ms => {
+      const u = clampUnit(ms / RETURN_MS);
+      const t = smooth(u);
+      const arc = Math.sin(Math.PI * u) ** 2;
+      return {
+        x: mix(start.x, end.x, t), y: mix(start.y, end.y, t), lift: arc * height,
+        scale: mix(start.scale, end.scale, t) + 0.16 * arc,
+      };
+    });
+  }
+
   let frameId = 0;
   let watchdog = 0;
   let finished = false;
@@ -91,23 +159,17 @@ export function animateMove(
     cancelAnimationFrame(frameId);
     clearTimeout(watchdog);
     document.removeEventListener('visibilitychange', settle);
+    for (const animation of animations) animation.cancel();
     for (const reset of restore) reset();
   };
 
   const startTime = performance.now();
   const frame = (now: number) => {
     if (finished) return;
-    const elapsed = Math.max(0, now - startTime);
-    for (const { start, end, place, delay } of shifting) {
-      const t = smooth(clampUnit((elapsed - delay) / 140));
-      place(mix(start.x, end.x, t), mix(start.y, end.y, t), 0, mix(start.scale, end.scale, t));
-    }
-
+    const elapsed = Math.max(0, Number(clock?.currentTime ?? (now - startTime)));
+    for (const draw of manual) draw(elapsed);
     if (landed < path.steps) {
       const p = path.sample(elapsed);
-      const fromScale = p.index === 0 ? mover.start.scale : 1;
-      const toScale = p.index === path.steps - 1 ? mover.end.scale : 1;
-      mover.place(p.x, p.y, p.lift, mix(fromScale, toScale, p.t) + p.arc * (deploy ? 0.13 : 0.065));
       // Use crossed tile boundaries, never a narrow window within a frame.
       if (p.landed > landed) {
         landed = p.landed;
@@ -120,18 +182,7 @@ export function animateMove(
       }
     }
 
-    if (victims.length && elapsed >= path.duration) {
-      const u = clampUnit((elapsed - path.duration) / RETURN_MS);
-      const t = smooth(u);
-      const arc = Math.sin(Math.PI * u) ** 2;
-      for (const { start, end, place } of victims) {
-        const height = Math.min(60, Math.min(start.y, end.y) - geom.tokenRadius);
-        place(mix(start.x, end.x, t), mix(start.y, end.y, t), arc * height,
-          mix(start.scale, end.scale, t) + 0.16 * arc);
-      }
-      if (u === 1) sfx.playReturnToBase();
-    }
-
+    if (victims.length && elapsed >= duration) sfx.playReturnToBase();
     if (elapsed < duration) frameId = requestAnimationFrame(frame);
     else settle();
   };
@@ -140,7 +191,6 @@ export function animateMove(
     sfx.playDeploy();
     ripple(mover.start);
   }
-  for (const { start, place } of [mover, ...victims, ...shifting]) place(start.x, start.y, 0, start.scale);
   document.addEventListener('visibilitychange', settle);
   watchdog = window.setTimeout(settle, duration + 100);
   frameId = requestAnimationFrame(frame);
@@ -148,6 +198,7 @@ export function animateMove(
     if (finished) return after;
     // Sample the last painted positions before removing their offsets. The
     // next move can pick them up in the same layout pass without a snap.
+    for (const sample of handoff) sample();
     settle();
     return after.map(token => current.get(token.key) ?? token);
   };

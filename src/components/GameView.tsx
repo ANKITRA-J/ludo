@@ -13,9 +13,9 @@ import {
 } from 'lucide-react';
 import type { BoardSeat, ReactionMessage, RoomState } from '../types/game';
 import { getSeatColor } from '../game/colors';
-import { rollId } from '../game/rules';
+import { rollAssist, rollId } from '../game/rules';
 import { buildInviteUrl } from '../net/roomUrl';
-import { sfx } from '../audio/sfx';
+import { turnId } from '../net/sync';
 import { LudoBoard } from './LudoBoard';
 import { PlayerCard } from './PlayerRail';
 import { ReactionsBar } from './ReactionsBar';
@@ -39,6 +39,12 @@ interface GameViewProps {
   onLeave: () => void;
   onSendReaction: (boardId: number, emoji: string) => void;
   onSendChat: (text: string) => void;
+}
+
+// Mount once per roll after landing. A chat update must not restart the countdown.
+function AutoProgress({ due, offset }: { due: number; offset: number }) {
+  const [duration] = useState(() => Math.max(0, due - (Date.now() + offset)));
+  return <span aria-hidden="true" className="auto-progress" style={{ animationDuration: `${duration}ms` }} />;
 }
 
 export function GameView({
@@ -101,19 +107,36 @@ export function GameView({
     board.turnPhase === 'await_roll' &&
     Boolean(activeSeat && activeSeat.clientId === myClientId);
 
+  // Give a guest immediate feedback while the request travels to the host.
+  // Only the confirmed roll can start the throw or reveal a result.
+  const [requestedTurn, setRequestedTurn] = useState<string | null>(null);
+  const turn = turnId(roomState, board);
+  const requestingRoll = !isHost && isMyTurnToRoll && requestedTurn === turn;
+  const requestRoll = useCallback(() => {
+    if (!isMyTurnToRoll || requestingRoll) return;
+    if (!isHost) setRequestedTurn(turn);
+    onRollDice(board.boardId);
+  }, [isMyTurnToRoll, requestingRoll, isHost, turn, onRollDice, board.boardId]);
+
+  useEffect(() => {
+    if (!requestingRoll) return;
+    // Allow another tap if both the original and automatic retry were lost.
+    const timeout = window.setTimeout(() => setRequestedTurn(null), 1100);
+    return () => clearTimeout(timeout);
+  }, [requestingRoll]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || chatOpen || showFairness ||
           (e.target instanceof Element && e.target.closest('input, textarea, button, select, [role="button"]'))) return;
       if ((e.code === 'Space' || e.code === 'Enter') && isMyTurnToRoll) {
         e.preventDefault();
-        sfx.unlock();
-        onRollDice(board.boardId);
+        requestRoll();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isMyTurnToRoll, onRollDice, board.boardId, chatOpen, showFairness]);
+  }, [isMyTurnToRoll, requestRoll, chatOpen, showFairness]);
 
   const copyLink = async () => {
     const url = buildInviteUrl(roomState.roomCode);
@@ -144,13 +167,21 @@ export function GameView({
         board.legalMoves.every((idx) => activeSeat.tokens[idx] === -1),
     );
 
+  const forcedMove = board.autoPlayPendingAtMs !== null && board.legalMoves.length === 1;
+  const assist = isMyTurnToRoll && rollAssist(board, roomState.config.diceMode);
+  const rollLabel = assist === 'crossing' ? 'Roll · 2× chance of 6' : assist === 'base' ? 'Roll · Base bonus' : 'Roll dice';
+  const progress = !dieSpinning && !forcedMove && board.autoPlayPendingAtMs !== null
+    ? <AutoProgress key={currentRoll} due={board.autoPlayPendingAtMs} offset={clockOffsetMs} />
+    : null;
   const statusText =
     board.status === 'finished'
       ? 'Match complete'
-      : dieSpinning
+      : dieSpinning || requestingRoll
       ? 'Rolling…'
+      : forcedMove
+      ? 'Moving…'
       : isMyOpeningBaseSix
-      ? 'Tap a glowing piece to start!'
+      ? 'Tap a piece or wait for auto'
       : board.noMovePassAtMs !== null
       ? board.consecutiveSixes >= 3
         ? 'Three 6s — passing'
@@ -160,24 +191,13 @@ export function GameView({
       : board.autoPlayPendingAtMs !== null
       ? 'Auto-playing…'
       : isMyTurnToRoll
-      ? 'Tap center die to roll'
+      ? assist ? rollLabel : 'Tap center die to roll'
       : activeSeat
       ? `${activeSeat.emoji} ${activeSeat.name}’s turn`
       : '';
 
   return (
     <div className="studio-canvas h-dvh w-full flex flex-col overflow-hidden relative">
-      {/* Subtle ambient spotlight matching active player's jewel tone */}
-      <div
-        className="pointer-events-none fixed inset-0 transition-all duration-700"
-        style={{
-          background:
-            board.status === 'playing'
-              ? `radial-gradient(ellipse 52% 48% at 50% 52%, ${activeColor.primary}18 0%, transparent 72%)`
-              : 'none',
-        }}
-      />
-
       {/* Minimal frosted dark top bar */}
       <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-2 shrink-0 z-20">
         <div className="flex items-center gap-2 min-w-0">
@@ -208,10 +228,10 @@ export function GameView({
           )}
         </div>
 
-        <div className="hidden lg:flex items-center px-4 py-1.5 rounded-full apple-pill text-[13px] font-semibold"
+        <div className="relative overflow-hidden hidden lg:flex items-center px-4 py-1.5 rounded-full apple-pill text-[13px] font-semibold"
           role="status"
           style={{ color: activeColor.light, borderColor: activeColor.glow }}>
-          {statusText}
+          {statusText}{progress}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -243,7 +263,7 @@ export function GameView({
           <button
             type="button"
             onClick={() => setShowFairness(true)}
-            title="Verify provably fair dice"
+            title="Verify dice rolls"
             className="w-8 h-8 rounded-full apple-pill flex items-center justify-center text-emerald-400 hover:bg-white/[0.12] cursor-pointer transition"
           >
             <ShieldCheck className="w-4 h-4" />
@@ -309,15 +329,13 @@ export function GameView({
             <LudoBoard
               key={`${roomState.matchNumber}:${board.boardId}`}
               dieSpinning={dieSpinning}
+              requestingRoll={requestingRoll}
               onRollSettled={onRollSettled}
               board={board}
               myClientId={myClientId}
               clockOffsetMs={clockOffsetMs}
               turnTimerSec={roomState.config.turnTimerSec}
-              onRollDice={() => {
-                sfx.unlock();
-                onRollDice(board.boardId);
-              }}
+              onRollDice={requestRoll}
               onMoveToken={(ti) => onMoveToken(board.boardId, ti)}
               reactions={boardReactions}
             />
@@ -354,16 +372,17 @@ export function GameView({
           {isMyTurnToRoll ? (
             <button
               type="button"
-              onClick={() => onRollDice(board.boardId)}
+              onClick={requestRoll}
+              disabled={requestingRoll}
               className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl text-sm font-bold text-[#070c1b] active:scale-[.98] transition-transform"
               style={{ backgroundColor: activeColor.light, boxShadow: `0 4px 24px -6px ${activeColor.glow}` }}
             >
-              <Dices className="w-5 h-5" /> Roll dice
+              <Dices className="w-5 h-5" /> {requestingRoll ? 'Rolling…' : rollLabel}
             </button>
           ) : (
-            <div role="status" className="flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
+            <div role="status" className="relative overflow-hidden flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
               style={{ color: activeColor.light, borderColor: activeColor.glow }}>
-              {statusText}
+              {statusText}{progress}
             </div>
           )}
           <ReactionsBar onSend={(em) => onSendReaction(board.boardId, em)} />
@@ -396,7 +415,7 @@ export function GameView({
         </div>
       )}
 
-      {showFairness && <FairnessModal board={board} dieSpinning={dieSpinning} onClose={() => setShowFairness(false)} />}
+      {showFairness && <FairnessModal board={board} mode={roomState.config.diceMode} dieSpinning={dieSpinning} onClose={() => setShowFairness(false)} />}
 
       {roomState.phase === 'finished' && (
         <PodiumModal

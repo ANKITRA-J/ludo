@@ -78,6 +78,31 @@ test('early frames, interrupted captures, hidden tabs and late callbacks always 
     frame(performance.now() + 1000);
     assert.deepEqual(second(), [end]);
     assert.equal(attrs.size, 0);
+
+    // With Web Animations, the browser clock can advance even if JavaScript
+    // misses frames. Capture the in-flight pose and cancel the shadows too.
+    const tracks = [];
+    const animate = (keyframes, { duration, delay, fill }) => {
+      assert.equal(fill, 'both');
+      assert.doesNotMatch(JSON.stringify(keyframes), /NaN|Infinity/);
+      const track = { duration, delay, currentTime: 0, cancel() { this.cancelled = true; } };
+      tracks.push(track);
+      return track;
+    };
+    const native = new Map(from.map(({ key }) => [key, { animate, firstElementChild: { animate } }]));
+    const stop = animateMove(move, geom, from, to, native, { append() {} }, '#fff');
+    assert.equal(tracks.length, 4);
+    const [mover, , victim] = tracks;
+    assert.equal(victim.delay, mover.duration);
+    mover.currentTime = mover.duration;
+    victim.currentTime = victim.delay + victim.duration / 2;
+    frame(performance.now() + 1000);
+    assert.ok(tracks.every(track => !track.cancelled));
+    const midReturn = stop();
+    assert.ok(midReturn[1].y < from[1].y && midReturn[1].y > to[1].y);
+    assert.equal(midReturn[1].progress, -1);
+    assert.ok(tracks.every(track => track.cancelled));
+    assert.equal(visibility, null);
   } finally {
     delete globalThis.window;
     delete globalThis.document;

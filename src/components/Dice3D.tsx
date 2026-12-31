@@ -7,6 +7,7 @@ interface Dice3DProps {
   value: number | null;
   rollSeq: number;
   spinning: boolean;
+  requesting: boolean;
   onRollSettled: () => void;
   accentColor: string;
   canRoll: boolean;
@@ -255,6 +256,7 @@ export function Dice3D({
   value,
   rollSeq,
   spinning,
+  requesting,
   onRollSettled,
   accentColor,
   canRoll,
@@ -349,16 +351,16 @@ export function Dice3D({
     <button
       type="button"
       onClick={handleClick}
-      disabled={!canRoll}
-      aria-label={canRoll ? 'Roll dice' : spinning ? 'Rolling dice' : `Dice shows ${face}`}
-      className={`group relative w-full h-full flex items-center justify-center rounded-full focus:outline-none select-none ${
-        canRoll ? 'cursor-pointer' : 'cursor-default'
+      disabled={!canRoll || requesting}
+      aria-label={requesting ? 'Waiting for roll' : canRoll ? 'Roll dice' : spinning ? 'Rolling dice' : `Dice shows ${face}`}
+      className={`relative w-full h-full flex items-center justify-center rounded-full focus:outline-none select-none ${
+        canRoll && !requesting ? 'cursor-pointer' : 'cursor-default'
       }`}
     >
       <canvas
         ref={canvasRef}
-        className={`absolute pointer-events-none block will-change-transform motion-safe:transition-transform duration-150 ${
-          canRoll && !spinning ? 'group-active:scale-[0.98]' : ''
+        className={`absolute pointer-events-none block will-change-transform motion-safe:transition-transform duration-100 ${
+          requesting ? 'motion-safe:-rotate-12 motion-safe:scale-95 motion-safe:-translate-y-[3%]' : ''
         }`}
         style={{ width: `${canvasSize}px`, height: `${canvasSize}px` }}
       />

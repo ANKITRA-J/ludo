@@ -48,6 +48,7 @@ export function LandingView({
         tokensPerPlayer,
         turnTimerSec,
         allowThreeSixesPenalty: true,
+        diceMode: 'balanced',
       },
       currentProfile(),
     );
