@@ -1,5 +1,5 @@
 import type { SeatCapacity } from '../types/game';
-import { getSeatColorIndex } from './colors';
+import { getSeatColorIndex } from './colors.ts';
 
 export interface Point {
   x: number;
@@ -197,12 +197,8 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
     [{ x: 540, y: 360 }, { x: 540, y: 540 }, center], // Right
   ];
 
-  const finishOffsetsByArm: Point[][] = [
-    [{ x: -24, y: 74 }, { x: 24, y: 74 }, { x: -42, y: 66 }, { x: 42, y: 66 }],
-    [{ x: -74, y: -24 }, { x: -74, y: 24 }, { x: -66, y: -42 }, { x: -66, y: 42 }],
-    [{ x: -24, y: -74 }, { x: 24, y: -74 }, { x: -42, y: -66 }, { x: 42, y: -66 }],
-    [{ x: 74, y: -24 }, { x: 74, y: 24 }, { x: 66, y: -42 }, { x: 66, y: 42 }],
-  ];
+  // Four home markers fit outside the die and inside each triangle.
+  const finishOffsets = [-15, 15, -45, 45];
 
   const homeLanes: TileGeom[][] = [];
   const yards: YardGeom[] = [];
@@ -272,7 +268,10 @@ function buildClassicSquareBoard(seatsPerBoard: 2 | 4): BoardGeometry {
         x: (tri[0].x + tri[1].x + tri[2].x) / 3,
         y: (tri[0].y + tri[1].y + tri[2].y) / 3,
       },
-      finishSlots: finishOffsetsByArm[armIdx].map((o) => ({ x: center.x + o.x, y: center.y + o.y })),
+      finishSlots: finishOffsets.map((offset) => ({
+        x: center.x + [offset, -75, offset, 75][armIdx],
+        y: center.y + [75, offset, -75, offset][armIdx],
+      })),
     });
   }
 

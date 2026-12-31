@@ -12,96 +12,20 @@ export interface PlayerColorTheme {
   ring: string;
 }
 
+function neonColor(id: string, name: string, primary: string, light: string, dark: string): PlayerColorTheme {
+  return { id, name, primary, light, dark, soft: primary + '24', glow: primary + '50', text: light, ring: primary };
+}
+
 export const PLAYER_COLORS: readonly PlayerColorTheme[] = [
-  {
-    id: 'ruby',
-    name: 'Ruby',
-    primary: '#E04848',
-    light: '#FF7D7D',
-    dark: '#7F1D1D',
-    soft: 'rgba(224, 72, 72, 0.18)',
-    glow: 'rgba(224, 72, 72, 0.32)',
-    text: '#FCA5A5',
-    ring: '#F05A5A',
-  },
-  {
-    id: 'emerald',
-    name: 'Emerald',
-    primary: '#26A962',
-    light: '#5AE095',
-    dark: '#0E5530',
-    soft: 'rgba(38, 169, 98, 0.18)',
-    glow: 'rgba(38, 169, 98, 0.32)',
-    text: '#86EFAC',
-    ring: '#34C775',
-  },
-  {
-    id: 'amber',
-    name: 'Gold',
-    primary: '#E09A19',
-    light: '#FFD066',
-    dark: '#7A4F04',
-    soft: 'rgba(224, 154, 25, 0.18)',
-    glow: 'rgba(224, 154, 25, 0.32)',
-    text: '#FDE047',
-    ring: '#F5B942',
-  },
-  {
-    id: 'sapphire',
-    name: 'Sapphire',
-    primary: '#3584E4',
-    light: '#78B7FF',
-    dark: '#143F7A',
-    soft: 'rgba(53, 132, 228, 0.18)',
-    glow: 'rgba(53, 132, 228, 0.32)',
-    text: '#93C5FD',
-    ring: '#4D97F2',
-  },
-  {
-    id: 'amethyst',
-    name: 'Plum',
-    primary: '#A152C6',
-    light: '#D391F2',
-    dark: '#4D1D66',
-    soft: 'rgba(161, 82, 198, 0.18)',
-    glow: 'rgba(161, 82, 198, 0.32)',
-    text: '#E0B4FA',
-    ring: '#B66BD9',
-  },
-  {
-    id: 'coral',
-    name: 'Coral',
-    primary: '#E86A38',
-    light: '#FF9E75',
-    dark: '#822C0E',
-    soft: 'rgba(232, 106, 56, 0.18)',
-    glow: 'rgba(232, 106, 56, 0.32)',
-    text: '#FDBA74',
-    ring: '#F48152',
-  },
-  {
-    id: 'teal',
-    name: 'Teal',
-    primary: '#1BA396',
-    light: '#5ADBD0',
-    dark: '#0A4E47',
-    soft: 'rgba(27, 163, 150, 0.18)',
-    glow: 'rgba(27, 163, 150, 0.32)',
-    text: '#5EEAD4',
-    ring: '#2BC2B3',
-  },
-  {
-    id: 'rose',
-    name: 'Rose',
-    primary: '#DC3D78',
-    light: '#FF7CAA',
-    dark: '#75153A',
-    soft: 'rgba(220, 61, 120, 0.18)',
-    glow: 'rgba(220, 61, 120, 0.32)',
-    text: '#F9A8D4',
-    ring: '#EA568D',
-  },
-] as const;
+  neonColor('ruby', 'Ruby', '#ff2857', '#ff8092', '#8e0a3a'),
+  neonColor('emerald', 'Emerald', '#00f39a', '#6effc3', '#04644d'),
+  neonColor('amber', 'Gold', '#ffca19', '#ffe977', '#975809'),
+  neonColor('sapphire', 'Sapphire', '#2885ff', '#79c4ff', '#153cad'),
+  neonColor('amethyst', 'Plum', '#9952ff', '#d3a7ff', '#5322ae'),
+  neonColor('coral', 'Coral', '#ff661d', '#ffad6c', '#9d2d05'),
+  neonColor('teal', 'Cyan', '#00d9ff', '#78f4ff', '#026389'),
+  neonColor('rose', 'Rose', '#ff33d4', '#ff9af4', '#99096c'),
+];
 
 export function getSeatColorIndex(seatsPerBoard: SeatCapacity, seatIndex: number): number {
   if (seatsPerBoard === 2) {

@@ -22,7 +22,7 @@
     overflow: hidden;
     font-family: var(--font-ui);
     color: #f5f5f7;
-    background-color: #0b0c0f;
+    background-color: #070a15;
   }
 }
 
@@ -34,38 +34,33 @@
 /* Deep Apple Pro Obsidian studio backdrop with subtle overhead spotlight */
 .studio-canvas {
   background:
-    radial-gradient(ellipse 68% 58% at 50% 40%, #1a1c24 0%, #101116 54%, #08090c 100%),
-    #0b0c0f;
+    radial-gradient(ellipse 68% 58% at 50% 40%, #172342 0%, #0c1125 54%, #060913 100%),
+    #070a15;
 }
 
 /* Smoked titanium frosted vibrancy panels */
 .apple-glass {
-  background: rgba(24, 26, 32, 0.78);
+  background: rgba(15, 22, 43, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow:
     0 28px 64px -20px rgba(0, 0, 0, 0.78),
     0 2px 10px -2px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
 }
 
 .apple-pill {
-  background: rgba(28, 30, 38, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(19, 28, 52, 0.94);
+  border: 1px solid rgba(154, 187, 255, 0.16);
   box-shadow:
     0 8px 22px -6px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+    inset 0 1px 0 rgba(154, 187, 255, 0.16);
 }
 
-/* Crisp satin titanium-white primary button (Apple Dark Mode signature) */
 .apple-primary-btn {
-  background: linear-gradient(180deg, #ffffff 0%, #e4e4e8 100%);
+  background: linear-gradient(110deg, #6effc3, #53e1ff);
   color: #111113;
   box-shadow:
-    0 12px 28px -10px rgba(255, 255, 255, 0.24),
+    0 12px 28px -10px rgba(0, 237, 208, 0.30),
     0 4px 14px -4px rgba(0, 0, 0, 0.65),
     inset 0 1px 0 rgba(255, 255, 255, 0.95);
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, filter 140ms ease;
@@ -85,39 +80,47 @@
   cursor: not-allowed;
 }
 
-/* Dark roasted espresso-walnut bezel with subtle champagne brass edge */
-.walnut-frame {
-  background: linear-gradient(148deg, #3c322c 0%, #231d19 42%, #15110f 100%);
-  box-shadow:
-    0 36px 88px -18px rgba(0, 0, 0, 0.85),
-    0 14px 36px -12px rgba(0, 0, 0, 0.68),
-    0 0 0 1px rgba(235, 206, 152, 0.22),
-    inset 0 1.5px 2px rgba(255, 232, 198, 0.16),
-    inset 0 -4px 10px rgba(0, 0, 0, 0.72);
+.neon-frame {
+  background: linear-gradient(145deg, #344363, #121c37 40%, #090e21);
+  box-shadow: 0 20px 50px -10px #01030cbd, 0 0 0 1px #95bfff4a,
+    inset 0 1px 1px #e0f7ff54, inset 0 -3px 6px #01040f80;
 }
 
 .board-inlay {
-  box-shadow:
-    0 0 0 1.5px rgba(212, 179, 120, 0.38),
-    inset 0 2px 14px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1.5px #90c7ff4a, 0 0 16px #3667ff33;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .turn-ring {
+    transition: stroke-dashoffset 150ms linear, stroke 180ms ease;
+  }
+
+  .home-yard > :is(rect, circle, path) {
+    transition: opacity 180ms ease, stroke 180ms ease, stroke-width 180ms ease;
+  }
+
+  .dice-label {
+    animation: reveal-label 140ms ease-out;
+  }
+}
+
+@keyframes reveal-label {
+  from { transform: translateY(2px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.pawn-ripple {
+  position: absolute;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  width: 7%;
+  border: 2px solid;
+  animation: shockwave-ring 370ms ease-out forwards;
 }
 
 @keyframes shockwave-ring {
   0% { transform: translate(-50%, -50%) scale(0.25); opacity: 0.95; }
-  100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
-}
-
-.animate-shockwave {
-  animation: shockwave-ring 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes comet-fade {
-  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; }
-  100% { transform: translate(-50%, -50%) scale(0.1); opacity: 0; }
-}
-
-.animate-comet-dot {
-  animation: comet-fade 360ms ease-out forwards;
+  100% { transform: translate(-50%, -50%) scale(1.85); opacity: 0; }
 }
 
 @keyframes center-arena-pulse {
@@ -133,24 +136,13 @@
 
 @keyframes token-selectable {
   0%, 100% { transform: scale(1); opacity: 0.96; }
-  50% { transform: scale(1.26); opacity: 0.24; }
+  50% { transform: scale(1.13); opacity: 0.45; }
 }
 
 .animate-token-ring {
   animation: token-selectable 1.15s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
-}
-
-@keyframes board-shake {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  22% { transform: translate3d(-4px, 2px, 0); }
-  45% { transform: translate3d(4px, -2px, 0); }
-  70% { transform: translate3d(-2px, -1px, 0); }
-}
-
-.animate-board-shake {
-  animation: board-shake 260ms ease-out;
 }
 
 @keyframes reaction-rise {
@@ -162,15 +154,6 @@
 
 .animate-reaction-rise {
   animation: reaction-rise 2.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-@keyframes burst-pop {
-  0% { transform: translate(-50%, -50%) scale(0.2); opacity: 1; }
-  100% { transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(0); opacity: 0; }
-}
-
-.animate-burst-pop {
-  animation: burst-pop 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @keyframes toast-in {
@@ -194,9 +177,22 @@
   border-radius: 999px;
 }
 
-.token-node {
-  will-change: transform;
-  transform-origin: 0 0;
+/* A tall phone can show every seated player without covering the track. */
+@media (width < 640px) and (max-aspect-ratio: 3/5) and (min-height: 680px) {
+  .mobile-seats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: calc(100dvh - 100vw - 116px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .mobile-seats > :only-child { grid-column: span 2; }
+}
+
+.token-node, button { touch-action: manipulation; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-arena-pulse, .animate-token-ring, .animate-reaction-rise { animation: none; }
 }
 
 /* Native dark select option styling */

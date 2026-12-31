@@ -19,7 +19,7 @@ export function ChatPanel({ messages, myClientId, onSend, onClose, compactHeader
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages.length]);
+  }, [messages.at(-1)?.id]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

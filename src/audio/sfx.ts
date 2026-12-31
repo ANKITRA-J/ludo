@@ -4,6 +4,8 @@
  * - Synced to physics-driven 3D cube bounces & parabolic token hop/capture animations
  */
 
+import { RETURN_MS } from '../game/motion.ts';
+
 const MUTE_KEY = 'loduking_muted_v1';
 
 class SoundEngine {
@@ -12,6 +14,7 @@ class SoundEngine {
   private muted: boolean = false;
 
   constructor() {
+    if (typeof window === 'undefined') return;
     try {
       this.muted = localStorage.getItem(MUTE_KEY) === '1';
     } catch {
@@ -130,9 +133,8 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
-    this.woodClack(ctx, now + 0.0, 560, 0.14);
-    this.woodClack(ctx, now + 0.055, 720, 0.15);
-    this.woodClack(ctx, now + 0.11, 610, 0.12);
+    this.woodClack(ctx, now, 560, 0.12);
+    this.woodClack(ctx, now + 0.07, 700, 0.09);
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try {
         navigator.vibrate(12);
@@ -170,19 +172,23 @@ class SoundEngine {
     osc.connect(g).connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.26);
+  }
 
-    // Crisp woody touchdown tap at ~390ms
-    this.woodClack(ctx, now + 0.39, 520, 0.2);
+  public playDeployLanding(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.woodClack(ctx, now, 520, 0.2);
     const bell = ctx.createOscillator();
     const bg = ctx.createGain();
     bell.type = 'triangle';
-    bell.frequency.setValueAtTime(659.25, now + 0.4);
-    bell.frequency.exponentialRampToValueAtTime(880, now + 0.48);
-    bg.gain.setValueAtTime(0.09, now + 0.4);
-    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    bell.frequency.setValueAtTime(659.25, now + 0.01);
+    bell.frequency.exponentialRampToValueAtTime(880, now + 0.09);
+    bg.gain.setValueAtTime(0.09, now + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
     bell.connect(bg).connect(ctx.destination);
-    bell.start(now + 0.4);
-    bell.stop(now + 0.65);
+    bell.start(now + 0.01);
+    bell.stop(now + 0.26);
   }
 
   /** Smooth warm wooden chess-piece tap on tile landing */
@@ -199,6 +205,7 @@ class SoundEngine {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const landing = now + RETURN_MS / 1000;
 
     // 1. Meaty knock impact
     this.woodClack(ctx, now, 200, 0.34);
@@ -209,13 +216,13 @@ class SoundEngine {
     const g = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(920, now + 0.07);
-    osc.frequency.exponentialRampToValueAtTime(210, now + 0.56);
+    osc.frequency.exponentialRampToValueAtTime(210, landing - 0.04);
     g.gain.setValueAtTime(0.001, now + 0.05);
     g.gain.linearRampToValueAtTime(0.14, now + 0.1);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.001, landing);
     osc.connect(g).connect(ctx.destination);
     osc.start(now + 0.05);
-    osc.stop(now + 0.62);
+    osc.stop(landing + 0.02);
 
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
       try {

@@ -6,14 +6,16 @@ import type {
   SeatCapacity,
   TokenCount,
 } from '../types/game';
-import { getBoardGeometry, getGlobalTrackIndex } from './boardGeometry';
-import { getSeatColorIndex } from './colors';
+import { getBoardGeometry, getGlobalTrackIndex } from './boardGeometry.ts';
+import { getSeatColorIndex } from './colors.ts';
 
-export const AUTO_PLAY_DELAY_MS = 1650;
-export const AUTO_OPEN_FROM_BASE_DELAY_MS = 2800;
-export const NO_MOVE_PASS_DELAY_MS = 1650;
+export const ROLL_DURATION_MS = 500;
+export const AUTO_PLAY_DELAY_MS = ROLL_DURATION_MS + 280;
+export const AUTO_OPEN_FROM_BASE_DELAY_MS = ROLL_DURATION_MS + 800;
+export const NO_MOVE_PASS_DELAY_MS = ROLL_DURATION_MS + 360;
 export const MAX_FAIRNESS_LOG = 80;
 export const MAX_CHAT_HISTORY = 80;
+export const MAX_BOARD_EVENTS = 24;
 export const MISSES_TO_UNLOCK_KICK = 2;
 export const DISCONNECT_AUTO_REMOVE_MISSES = 3;
 
@@ -84,10 +86,15 @@ export function createRoomState(
   };
 }
 
-export function pushChatSystem(state: RoomState, text: string, now: number): void {
+export function rollId(state: RoomState, board: BoardState): string {
+  return `${state.matchNumber}:${board.boardId}:${board.rollSeq}`;
+}
+
+export function pushChatSystem(state: RoomState, text: string, now: number, rolledBoard?: BoardState): void {
   state.chat.push({
     id: `sys_${now}_${Math.random().toString(36).slice(2, 6)}`,
     kind: 'system',
+    ...(rolledBoard && { revealAfterRoll: rollId(state, rolledBoard) }),
     senderName: 'System',
     senderEmoji: '•',
     text,
@@ -138,8 +145,8 @@ export function pushBoardEvent(
     seatIndex,
     timestamp: now,
   });
-  if (board.events.length > 24) {
-    board.events = board.events.slice(-24);
+  if (board.events.length > MAX_BOARD_EVENTS) {
+    board.events = board.events.slice(-MAX_BOARD_EVENTS);
   }
 }
 
@@ -493,6 +500,26 @@ export function applyTokenMoveToBoard(
       advanceTurn(board, turnTimerSec, now, seatIndex);
     }
   }
+  return true;
+}
+
+/** Keep manual and timed moves on the same path, including their visible history. */
+export function moveInRoom(
+  state: RoomState,
+  board: BoardState,
+  tokenIndex: number,
+  now: number,
+  automatic: boolean,
+): boolean {
+  const seat = board.seats[board.turnSeatIndex];
+  if (!seat || !applyTokenMoveToBoard(board, board.turnSeatIndex, tokenIndex, state.config.turnTimerSec,
+    now, automatic, automatic ? board.autoPlayReason ?? 'only_move' : undefined)) return false;
+  if (!automatic) seat.missedTurns = 0;
+  for (const capture of board.lastMove?.captured ?? []) {
+    const victim = board.seats[capture.seatIndex];
+    if (victim) pushChatSystem(state, `${seat.emoji} ${seat.name} sent ${victim.emoji} ${victim.name}’s piece back to base`, now);
+  }
+  if (board.lastMove?.reachedHome) pushChatSystem(state, `${seat.emoji} ${seat.name} reached home!`, now);
   return true;
 }
 

@@ -1,4 +1,4 @@
-import { joinRoom, scale, type Room } from 'trystero';
+import type { Room } from 'trystero';
 import type { NetMessage } from '../types/game';
 
 const APP_ID = 'loduking-p2p-v1';
@@ -10,15 +10,15 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
 ];
 
 export interface TransportCallbacks {
-  onMessage: (msg: NetMessage, peerId: string) => void;
+  onMessage: (msg: NetMessage, peerId: string, from: string) => void;
   onPeerJoin: (peerId: string) => void;
-  onPeerLeave: (peerId: string) => void;
   onStatusChange: (status: 'connecting' | 'connected' | 'reconnecting') => void;
 }
 
 interface Envelope {
   id: string;
   from: string;
+  to?: string;
   payload: NetMessage;
 }
 
@@ -64,8 +64,13 @@ export class RoomTransport {
       }
     }
 
-    // 2. Global WebRTC P2P room via Trystero Nostr relays
+    void this.connectWebRTC();
+  }
+
+  private async connectWebRTC(): Promise<void> {
     try {
+      const { joinRoom, scale } = await import('trystero');
+      if (this.destroyed) return;
       const room = joinRoom(
         {
           appId: APP_ID,
@@ -92,14 +97,16 @@ export class RoomTransport {
       });
 
       room.onPeerJoin(({ peerId }) => {
+        if (this.destroyed) return;
         this.peerCount += 1;
         this.callbacks.onStatusChange('connected');
         this.callbacks.onPeerJoin(peerId);
       });
 
-      room.onPeerLeave(({ peerId }) => {
+      room.onPeerLeave(() => {
+        if (this.destroyed) return;
         this.peerCount = Math.max(0, this.peerCount - 1);
-        this.callbacks.onPeerLeave(peerId);
+
       });
 
       room.ready
@@ -116,17 +123,13 @@ export class RoomTransport {
 
       room.onError((err) => {
         if (this.destroyed) return;
-        if (err.code === 'relay-failed') {
+        if (err.code === 'relay-failed' && !this.peerCount) {
           this.callbacks.onStatusChange('reconnecting');
         }
       });
     } catch {
-      this.callbacks.onStatusChange('reconnecting');
+      if (!this.destroyed) this.callbacks.onStatusChange('reconnecting');
     }
-  }
-
-  public getPeerCount(): number {
-    return this.peerCount;
   }
 
   public broadcast(payload: NetMessage): void {
@@ -145,7 +148,7 @@ export class RoomTransport {
       // ignore
     }
     try {
-      void this.sendFn?.(raw);
+      void this.sendFn?.(raw).catch(() => {});
     } catch {
       // ignore
     }
@@ -156,6 +159,7 @@ export class RoomTransport {
     const envelope: Envelope = {
       id: `${this.clientId}_${Date.now().toString(36)}_${++this.msgSeq}`,
       from: this.clientId,
+      to: peerId.startsWith('bc:') ? peerId.slice(3) : undefined,
       payload,
     };
     this.markSeen(envelope.id);
@@ -169,7 +173,7 @@ export class RoomTransport {
       return;
     }
     try {
-      void this.sendFn?.(raw, peerId);
+      void this.sendFn?.(raw, peerId).catch(() => {});
     } catch {
       // ignore
     }
@@ -184,7 +188,7 @@ export class RoomTransport {
     }
     this.bc = null;
     try {
-      void this.room?.leave();
+      void this.room?.leave().catch(() => {});
     } catch {
       // ignore
     }
@@ -212,8 +216,10 @@ export class RoomTransport {
       return;
     }
     if (!parsed || typeof parsed.id !== 'string' || !parsed.payload) return;
-    if (parsed.from === this.clientId) return;
+    if (typeof parsed.from !== 'string' || parsed.from === this.clientId ||
+        (parsed.to && parsed.to !== this.clientId)) return;
     if (!this.markSeen(parsed.id)) return;
-    this.callbacks.onMessage(parsed.payload, peerId);
+    const origin = peerId.startsWith('bc:') ? `bc:${parsed.from}` : peerId;
+    this.callbacks.onMessage(parsed.payload, origin, parsed.from);
   }
 }

@@ -17,7 +17,7 @@ import {
   applyDiceRollToBoard,
   applyKickToBoard,
   applyPlayerLeaveToBoard,
-  applyTokenMoveToBoard,
+  moveInRoom,
   applyTurnTimeoutToBoard,
   canKickSeat,
   checkRoomCompletion,
@@ -31,11 +31,11 @@ import {
 import {
   computeFairDieRoll,
   createRollCommitment,
-  csprngDieFallback,
   generateSeed,
 } from '../game/fairDice';
 import { getOrCreateClientId, loadSavedProfile, pickRandomEmoji, saveProfile } from '../game/colors';
 import { generateRoomCode, normalizeRoomCode, readRoomCodeFromUrl, setRoomCodeInUrl } from '../net/roomUrl';
+import { isCurrentTurn, mergeUpdate, newerState, nextHost, rebaseDeadlines, stateMessage, turnId } from '../net/sync';
 import { RoomTransport } from '../net/transport';
 import { sfx } from '../audio/sfx';
 
@@ -48,7 +48,20 @@ export interface ToastNotice {
 export type ConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting';
 
 function cloneState(s: RoomState): RoomState {
-  return JSON.parse(JSON.stringify(s)) as RoomState;
+  // Game rules mutate seats and append records, never edit past records.
+  return {
+    ...s,
+    chat: s.chat.slice(),
+    spectators: s.spectators.map(sp => ({ ...sp })),
+    boards: s.boards.map(board => ({
+      ...board,
+      seats: board.seats.map(seat => seat && ({ ...seat, tokens: seat.tokens.slice() })),
+      events: board.events.slice(),
+      fairnessLog: board.fairnessLog.slice(),
+      finishOrder: board.finishOrder.slice(),
+      legalMoves: board.legalMoves.slice(),
+    })),
+  };
 }
 
 function findPlayerSeat(
@@ -75,7 +88,8 @@ function findFirstOpenSeat(state: RoomState): { boardId: number; seatIndex: numb
 }
 
 export function useRoomController() {
-  const clientIdRef = useRef<string>(getOrCreateClientId());
+  const [clientId] = useState(getOrCreateClientId);
+  const clientIdRef = useRef(clientId);
   const [profile, setProfileState] = useState<PlayerProfile>(() => {
     const saved = loadSavedProfile();
     return { clientId: clientIdRef.current, name: saved.name, emoji: saved.emoji };
@@ -94,19 +108,22 @@ export function useRoomController() {
   const [muted, setMuted] = useState(() => sfx.isMuted());
 
   const transportRef = useRef<RoomTransport | null>(null);
+  // Updated synchronously by network callbacks, never by a deferred render.
   const roomStateRef = useRef<RoomState | null>(null);
   const isHostRef = useRef(false);
   const hostSeedsRef = useRef<Map<number, string>>(new Map());
   const lastHostHeartbeatRef = useRef<number>(Date.now());
   const lastSeenByClientRef = useRef<Map<string, number>>(new Map());
-  const peerToClientRef = useRef<Map<string, string>>(new Map());
+  const compactPeers = useRef(new Set<string>());
+  const wantsSpectateRef = useRef(false);
+  const clockRef = useRef(0);
+  const migratingRef = useRef<RoomState | null>(null);
+  const pendingActionRef = useRef<ClientAction | null>(null);
+  const reactionIds = useRef(new Set<string>());
   const toastSeqRef = useRef(0);
   const profileRef = useRef<PlayerProfile>(profile);
   const rollBusyRef = useRef<Set<number>>(new Set());
-  const prevBoardSnapRef = useRef<Map<number, { rollSeq: number; moveSeq: number; turnSeat: number; status: string }>>(new Map());
-
-  profileRef.current = profile;
-  roomStateRef.current = roomState;
+  const prevBoardSnapRef = useRef<Map<number, { moveSeq: number; turnSeat: number; status: string }>>(new Map());
 
   const pushToast = useCallback((text: string, tone: ToastNotice['tone'] = 'info') => {
     const id = ++toastSeqRef.current;
@@ -129,16 +146,22 @@ export function useRoomController() {
   }, []);
 
   const addReactionLocal = useCallback((reaction: ReactionMessage) => {
+    if (reactionIds.current.has(reaction.id)) return;
+    reactionIds.current.add(reaction.id);
     sfx.playReaction();
     setReactions((prev) => [...prev.slice(-18), reaction]);
     window.setTimeout(() => {
+      reactionIds.current.delete(reaction.id);
       setReactions((prev) => prev.filter((r) => r.id !== reaction.id));
     }, 2500);
   }, []);
 
   // Commit & broadcast state (host only) — also triggers local audio/effects so the HOST hears dice, hops, captures & dings!
   const observeRef = useRef<(s: RoomState) => void>(() => {});
-  const commitHostState = useCallback((next: RoomState) => {
+  const commitHostState = useCallback((next: RoomState, full = false) => {
+    const previous = roomStateRef.current;
+    if (!isHostRef.current || next.hostClientId !== clientIdRef.current ||
+        !previous || next.createdAt !== previous.createdAt || next.version < previous.version) return;
     const now = Date.now();
     next.version += 1;
     next.serverNowMs = now;
@@ -146,7 +169,10 @@ export function useRoomController() {
     setRoomState(next);
     setClockOffsetMs(0);
     observeRef.current(next);
-    transportRef.current?.broadcast({ kind: 'STATE', state: next });
+    const supported = (p: { clientId: string } | null) =>
+      !p || p.clientId === clientIdRef.current || compactPeers.current.has(p.clientId);
+    const compact = !full && next.boards.every(b => b.seats.every(supported)) && next.spectators.every(supported);
+    transportRef.current?.broadcast(stateMessage(compact ? previous : null, next));
   }, []);
 
   const ensureHostSeed = useCallback(async (boardId: number): Promise<{ seed: string; commitHash: string }> => {
@@ -169,8 +195,7 @@ export function useRoomController() {
       }
 
       if (action.type === 'CHAT') {
-        const next = cloneState(current);
-        if (!next.chat) next.chat = [];
+        const next = { ...current, chat: current.chat.slice() };
         const cleanText = action.message.text.trim().slice(0, 180);
         if (!cleanText) return;
         next.chat.push({ ...action.message, text: cleanText });
@@ -198,6 +223,13 @@ export function useRoomController() {
           }
           next.spectators = next.spectators.filter((sp) => sp.clientId !== action.clientId);
           if (removedName) pushChatSystem(next, `${removedName} left the room`, now);
+          commitHostState(next);
+          return;
+        }
+        if (next.phase === 'finished') {
+          const found = findPlayerSeat(next, action.clientId);
+          if (found) found.seat.connected = false;
+          next.spectators = next.spectators.filter(sp => sp.clientId !== action.clientId);
           commitHostState(next);
           return;
         }
@@ -237,18 +269,24 @@ export function useRoomController() {
           ? action.profile.clientId
           : action.clientId;
       lastSeenByClientRef.current.set(actorId, now);
-      if (senderPeerId) {
-        peerToClientRef.current.set(senderPeerId, actorId);
-      }
 
       switch (action.type) {
         case 'HELLO': {
           const next = cloneState(current);
           const { profile: p, wantsSpectate, preferBoardId, preferSeatIndex } = action;
+          if (action.compactUpdates) compactPeers.current.add(p.clientId);
           const rawName = p.name.trim().slice(0, 18);
           const cleanEmoji = p.emoji || '😀';
 
           const existing = findPlayerSeat(next, p.clientId);
+          // Multiple transports can deliver the join handshake at the same time.
+          // A repeated hello only needs a snapshot for its sender.
+          const seated = existing?.seat;
+          const spectator = next.spectators.find(sp => sp.clientId === p.clientId);
+          if (senderPeerId && ((seated?.connected && seated.status === 'active') || spectator?.connected)) {
+            transportRef.current?.sendToPeer({ kind: 'STATE', state: { ...current, serverNowMs: now } }, senderPeerId);
+            return;
+          }
           if (existing) {
             // If a player previously left voluntarily or was kicked mid-match, keep them watching live instead of resurrecting tokens!
             if (next.phase === 'playing' && (existing.seat.status === 'left' || existing.seat.status === 'kicked')) {
@@ -262,7 +300,7 @@ export function useRoomController() {
                 });
                 pushChatSystem(next, `👁 ${existing.seat.name} rejoined as spectator`, now);
               }
-              commitHostState(next);
+              commitHostState(next, true);
               return;
             }
             const wasOffline = !existing.seat.connected;
@@ -274,16 +312,15 @@ export function useRoomController() {
               pushChatSystem(next, `${existing.seat.emoji} ${existing.seat.name} reconnected`, now);
               pushToast(`${existing.seat.emoji} ${existing.seat.name} reconnected`, 'good');
             }
-            commitHostState(next);
+            commitHostState(next, true);
             return;
           }
 
-          const existingSpec = next.spectators.find((s) => s.clientId === p.clientId);
-          if (existingSpec) {
-            existingSpec.connected = true;
-            existingSpec.name = rawName || 'Spectator';
-            existingSpec.emoji = cleanEmoji;
-            commitHostState(next);
+          if (spectator) {
+            spectator.connected = true;
+            spectator.name = rawName || 'Spectator';
+            spectator.emoji = cleanEmoji;
+            commitHostState(next, true);
             return;
           }
 
@@ -294,6 +331,8 @@ export function useRoomController() {
               preferBoardId !== undefined &&
               preferSeatIndex !== undefined &&
               next.boards[preferBoardId] &&
+              Number.isInteger(preferSeatIndex) && preferSeatIndex >= 0 &&
+              preferSeatIndex < next.boards[preferBoardId].seatsPerBoard &&
               !next.boards[preferBoardId].seats[preferSeatIndex]
             ) {
               target = { boardId: preferBoardId, seatIndex: preferSeatIndex };
@@ -325,7 +364,7 @@ export function useRoomController() {
                 `${assignedEmoji} ${board.seats[target.seatIndex]!.name} joined`,
                 now,
               );
-              commitHostState(next);
+              commitHostState(next, true);
               return;
             }
           }
@@ -340,7 +379,7 @@ export function useRoomController() {
             connected: true,
           });
           pushChatSystem(next, `👁 ${specName} is watching`, now);
-          commitHostState(next);
+          commitHostState(next, true);
           return;
         }
 
@@ -417,6 +456,18 @@ export function useRoomController() {
           if (current.phase !== 'lobby' || action.clientId !== current.hostClientId) return;
           const next = cloneState(current);
           const merged: RoomConfig = { ...next.config, ...action.config };
+          if (merged.boardCount === current.config.boardCount && merged.seatsPerBoard === current.config.seatsPerBoard) {
+            // Timer and token changes must not move players out of their chosen corners.
+            next.config = merged;
+            for (const board of next.boards) {
+              board.tokensPerPlayer = merged.tokensPerPlayer;
+              for (const seat of board.seats) {
+                if (seat) seat.tokens = Array(merged.tokensPerPlayer).fill(-1);
+              }
+            }
+            commitHostState(next);
+            return;
+          }
 
           // Collect all seated players so nobody gets dropped during resize
           const existingPlayers: Array<{ clientId: string; name: string; emoji: string; joinedAt: number }> = [];
@@ -439,16 +490,17 @@ export function useRoomController() {
             return;
           }
 
-          const newBoards = await Promise.all(
-            Array.from({ length: merged.boardCount }, async (_, i) => {
-              let hash = next.boards[i]?.nextCommitHash;
-              if (!hash) {
-                const pair = await ensureHostSeed(i);
-                hash = pair.commitHash;
-              }
-              return createEmptyBoard(i, merged.seatsPerBoard, merged.tokensPerPlayer, hash);
-            }),
-          );
+          const newBoards = [];
+          for (let i = 0; i < merged.boardCount; i++) {
+            let hash = next.boards[i]?.nextCommitHash;
+            if (!hash) {
+              const pair = await createRollCommitment();
+              if (current !== roomStateRef.current) return;
+              hostSeedsRef.current.set(i, pair.seed);
+              hash = pair.commitHash;
+            }
+            newBoards.push(createEmptyBoard(i, merged.seatsPerBoard, merged.tokensPerPlayer, hash));
+          }
 
           // Re-seat everyone cleanly preserving board/seat order
           existingPlayers.sort((a, b) => a.joinedAt - b.joinedAt);
@@ -515,36 +567,29 @@ export function useRoomController() {
         }
 
         case 'ROLL_DICE': {
-          if (current.phase !== 'playing') return;
+          if (!isCurrentTurn(current, action)) return;
           if (rollBusyRef.current.has(action.boardId)) return;
           const board = current.boards[action.boardId];
-          if (!board || board.status !== 'playing' || board.turnPhase !== 'await_roll') return;
+          if (now >= board.turnDeadlineMs) return;
           const activeSeat = board.seats[board.turnSeatIndex];
           if (!activeSeat || activeSeat.status !== 'active' || activeSeat.clientId !== action.clientId) return;
 
           rollBusyRef.current.add(action.boardId);
           try {
-            const currentSeed = hostSeedsRef.current.get(action.boardId) ?? generateSeed(16);
+            const currentSeed = hostSeedsRef.current.get(action.boardId);
+            if (!currentSeed) return;
             const commitHashBefore = board.nextCommitHash;
             const nextRollSeq = board.rollSeq + 1;
 
-            let diceValue: number;
-            let nextCommit = await ensureHostSeed(action.boardId);
-            try {
-              diceValue = await computeFairDieRoll(
-                currentSeed,
-                action.clientNonce,
-                nextRollSeq,
-                activeSeat.seatIndex,
-              );
-            } catch {
-              diceValue = csprngDieFallback();
-              nextCommit = { seed: generateSeed(16), commitHash: commitHashBefore };
-            }
+            const [nextCommit, diceValue] = await Promise.all([
+              createRollCommitment(),
+              computeFairDieRoll(currentSeed, action.clientNonce, nextRollSeq, activeSeat.seatIndex),
+            ]);
 
-            // Re-read latest state after async hashing to avoid race overwrite
+            // Publish the new seed only if this exact roll is still valid.
             const fresh = roomStateRef.current;
-            if (!fresh || fresh.phase !== 'playing') return;
+            if (!fresh || !isHostRef.current || current.createdAt !== fresh.createdAt ||
+                !isCurrentTurn(fresh, action) || fresh.boards[action.boardId].nextCommitHash !== commitHashBefore) return;
             const next = cloneState(fresh);
             const nb = next.boards[action.boardId];
             if (!nb || nb.status !== 'playing' || nb.turnPhase !== 'await_roll') return;
@@ -568,6 +613,7 @@ export function useRoomController() {
             if (nb.fairnessLog.length > MAX_FAIRNESS_LOG) {
               nb.fairnessLog = nb.fairnessLog.slice(-MAX_FAIRNESS_LOG);
             }
+            hostSeedsRef.current.set(action.boardId, nextCommit.seed);
             nb.nextCommitHash = nextCommit.commitHash;
 
             applyDiceRollToBoard(
@@ -579,11 +625,13 @@ export function useRoomController() {
               Date.now(),
             );
             if (diceValue === 6) {
-              pushChatSystem(next, `${ns.emoji} ${ns.name} rolled a 6`, Date.now());
+              pushChatSystem(next, `${ns.emoji} ${ns.name} rolled a 6`, Date.now(), nb);
             } else if (nb.noMovePassAtMs !== null) {
-              pushChatSystem(next, `${ns.emoji} ${ns.name} rolled ${diceValue} (no move)`, Date.now());
+              pushChatSystem(next, `${ns.emoji} ${ns.name} rolled ${diceValue} (no move)`, Date.now(), nb);
             }
             commitHostState(next);
+          } catch {
+            pushToast('Roll failed. Please try again.', 'warn');
           } finally {
             rollBusyRef.current.delete(action.boardId);
           }
@@ -591,37 +639,11 @@ export function useRoomController() {
         }
 
         case 'MOVE_TOKEN': {
-          if (current.phase !== 'playing') return;
+          if (!isCurrentTurn(current, action)) return;
           const next = cloneState(current);
           const board = next.boards[action.boardId];
-          if (!board || board.status !== 'playing' || board.turnPhase !== 'await_move') return;
-          const seat = board.seats[board.turnSeatIndex];
-          if (!seat || seat.status !== 'active' || seat.clientId !== action.clientId) return;
-          if (!board.legalMoves.includes(action.tokenIndex)) return;
-
-          // Player acted manually -> reset missed turns!
-          seat.missedTurns = 0;
-
-          const ok = applyTokenMoveToBoard(
-            board,
-            seat.seatIndex,
-            action.tokenIndex,
-            next.config.turnTimerSec,
-            now,
-            false,
-          );
-          if (!ok) return;
-          if (board.lastMove?.captured.length) {
-            for (const c of board.lastMove.captured) {
-              const victim = board.seats[c.seatIndex];
-              if (victim) {
-                pushChatSystem(next, `${seat.emoji} ${seat.name} cut ${victim.emoji} ${victim.name}!`, now);
-              }
-            }
-          }
-          if (board.lastMove?.reachedHome) {
-            pushChatSystem(next, `${seat.emoji} ${seat.name} reached home!`, now);
-          }
+          if (now >= board.turnDeadlineMs) return;
+          if (!moveInRoom(next, board, action.tokenIndex, now, false)) return;
           checkRoomCompletion(next);
           commitHostState(next);
           return;
@@ -664,15 +686,20 @@ export function useRoomController() {
         }
 
         case 'REMATCH': {
-          if (action.clientId !== current.hostClientId) return;
-          const next = cloneState(current);
+          if (current.phase !== 'finished' || action.clientId !== current.hostClientId) return;
+          const pairs = await Promise.all(current.boards.map(() => createRollCommitment()));
+          const freshState = roomStateRef.current;
+          if (!isHostRef.current || freshState?.phase !== 'finished' || freshState.createdAt !== current.createdAt ||
+              freshState.matchNumber !== current.matchNumber) return;
+          const next = cloneState(freshState);
           next.phase = 'lobby';
           next.matchNumber += 1;
           for (const b of next.boards) {
-            const pair = await ensureHostSeed(b.boardId);
+            const pair = pairs[b.boardId];
+            hostSeedsRef.current.set(b.boardId, pair.seed);
             const preservedSeats = b.seats.map((s) => {
               // Drop players who left or stayed offline so no ghost players enter the rematch lobby
-              if (!s || s.status === 'left' || !s.connected) return null;
+              if (!s || s.status === 'left' || s.status === 'kicked' || !s.connected) return null;
               return {
                 ...s,
                 tokens: Array.from({ length: b.tokensPerPlayer }, () => -1),
@@ -694,7 +721,7 @@ export function useRoomController() {
         }
       }
     },
-    [addReactionLocal, commitHostState, ensureHostSeed, pushToast],
+    [addReactionLocal, commitHostState, pushToast],
   );
 
   const sendAction = useCallback(
@@ -702,21 +729,39 @@ export function useRoomController() {
       if (isHostRef.current) {
         void processHostAction(action);
       } else {
-        transportRef.current?.broadcast({ kind: 'ACTION', action });
+        const transport = transportRef.current;
+        if (action.type === 'ROLL_DICE' || action.type === 'MOVE_TOKEN') {
+          const pending = pendingActionRef.current;
+          if (pending?.type === action.type && pending.turnId === action.turnId) return;
+          pendingActionRef.current = action;
+          // Retry the same intent once on a lost packet. It cannot play a subsequent turn.
+          window.setTimeout(() => {
+            if (pendingActionRef.current !== action) return;
+            pendingActionRef.current = null;
+            const latest = roomStateRef.current;
+            if (transport === transportRef.current && latest && !isHostRef.current && isCurrentTurn(latest, action)) {
+              transport?.broadcast({ kind: 'ACTION', action });
+              transport?.broadcast({ kind: 'PING', clientId: action.clientId, t: Date.now(), version: latest.version });
+            }
+          }, 550);
+        }
+        transport?.broadcast({ kind: 'ACTION', action });
       }
     },
     [processHostAction],
   );
 
-  // Trigger lightweight non-rAF audio cues (turn ding, six chime, kick, victory);
-  // Dice bounce clacks, hop taps, capture whack+whistle, and home chime fire directly from Dice3D/LudoBoard rAF!
+  // The board handles sounds that need to coincide with a specific frame.
   const observeStateEffects = useCallback((next: RoomState) => {
     const myId = clientIdRef.current;
     for (const board of next.boards) {
       const prev = prevBoardSnapRef.current.get(board.boardId);
       if (prev) {
-        if (board.rollSeq > prev.rollSeq && board.diceValue === 6) {
-          window.setTimeout(() => sfx.playSix(), 760);
+        const move = board.lastMove;
+        if (move && move.moveSeq > prev.moveSeq &&
+            move.captured.some(c => board.seats[c.seatIndex]?.clientId === myId)) {
+          const attacker = board.seats[move.seatIndex];
+          if (attacker) pushToast(`${attacker.emoji} ${attacker.name} sent your piece back to base`, 'info');
         }
         if (
           board.status === 'playing' &&
@@ -735,152 +780,178 @@ export function useRoomController() {
         }
       }
       prevBoardSnapRef.current.set(board.boardId, {
-        rollSeq: board.rollSeq,
         moveSeq: board.moveSeq,
         turnSeat: board.turnSeatIndex,
         status: board.status,
       });
     }
-  }, []);
+  }, [pushToast]);
   observeRef.current = observeStateEffects;
 
-  // Connect transport for a room
+  const becomeHost = useCallback(async (state: RoomState) => {
+    const base = roomStateRef.current;
+    if (!base || isHostRef.current || migratingRef.current === state) return;
+    migratingRef.current = state;
+    try {
+      const pairs = await Promise.all(state.boards.map(() => createRollCommitment()));
+      if (roomStateRef.current !== base || migratingRef.current !== state) return;
+      const migrated = cloneState(state);
+      const now = Date.now();
+      migrated.hostClientId = clientIdRef.current;
+      migrated.hostEpoch = (base.hostEpoch ?? 0) + 1;
+      rebaseDeadlines(migrated, clockRef.current);
+      for (const b of migrated.boards) {
+        const pair = pairs[b.boardId];
+        hostSeedsRef.current.set(b.boardId, pair.seed);
+        b.nextCommitHash = pair.commitHash;
+        for (const seat of b.seats) {
+          if (!seat) continue;
+          if (seat.clientId === base.hostClientId && seat.connected) {
+            if (migrated.phase === 'lobby') b.seats[seat.seatIndex] = null;
+            else {
+              seat.connected = false;
+              seat.disconnectedAtMs = now;
+            }
+          }
+          if (seat.connected) lastSeenByClientRef.current.set(seat.clientId, now);
+        }
+      }
+      migrated.spectators = migrated.spectators.filter(sp => sp.clientId !== base.hostClientId);
+      for (const sp of migrated.spectators) lastSeenByClientRef.current.set(sp.clientId, now);
+      isHostRef.current = true;
+      clockRef.current = 0;
+      commitHostState(migrated, true);
+      pushToast('You’re now hosting the room.', 'info');
+    } finally {
+      if (migratingRef.current === state) migratingRef.current = null;
+    }
+  }, [commitHostState, pushToast]);
+
+  const pingHost = useCallback(() => {
+    const current = roomStateRef.current;
+    if (current && !isHostRef.current) {
+      transportRef.current?.broadcast({
+        kind: 'PING', clientId: clientIdRef.current, t: Date.now(),
+        hostClientId: current.hostClientId, version: current.version, compactUpdates: true,
+      });
+    }
+  }, []);
+
   const connectToRoom = useCallback(
     (roomCode: string, asHost: boolean, opts?: { wantsSpectate?: boolean }) => {
       transportRef.current?.destroy();
       const code = normalizeRoomCode(roomCode);
+      const myId = clientIdRef.current;
       isHostRef.current = asHost;
+      wantsSpectateRef.current = Boolean(opts?.wantsSpectate);
       setWaitingForHost(!asHost);
       setJoinTimedOut(false);
       lastHostHeartbeatRef.current = Date.now();
+      lastSeenByClientRef.current.clear();
+      compactPeers.current.clear();
       prevBoardSnapRef.current.clear();
+      pendingActionRef.current = null;
+      migratingRef.current = null;
+      clockRef.current = 0;
+      setClockOffsetMs(0);
 
-      const transport = new RoomTransport(code, clientIdRef.current, {
-        onStatusChange: (status) => setConnectionState(status),
-        onPeerJoin: (peerId) => {
-          // Host sends current state immediately AND replays once at +280ms so late-opening DataChannels never miss it!
-          if (isHostRef.current && roomStateRef.current) {
-            transport.sendToPeer({ kind: 'STATE', state: roomStateRef.current }, peerId);
-            window.setTimeout(() => {
-              if (isHostRef.current && roomStateRef.current) {
-                transport.sendToPeer(
-                  { kind: 'STATE', state: { ...roomStateRef.current, serverNowMs: Date.now() } },
-                  peerId,
-                );
-              }
-            }, 280);
-          } else {
-            const sendHello = () =>
-              transport.sendToPeer(
-                {
-                  kind: 'ACTION',
-                  action: {
-                    type: 'HELLO',
-                    profile: profileRef.current,
-                    wantsSpectate: opts?.wantsSpectate,
-                  },
-                },
-                peerId,
-              );
-            sendHello();
-            window.setTimeout(sendHello, 280);
-          }
+      const hello = (peerId: string) => transport.sendToPeer({
+        kind: 'ACTION',
+        action: { type: 'HELLO', profile: profileRef.current, wantsSpectate: opts?.wantsSpectate, compactUpdates: true },
+      }, peerId);
+      const snapshot = (state: RoomState, peerId: string) => transport.sendToPeer({
+        kind: 'STATE', state: { ...state, serverNowMs: Date.now() },
+      }, peerId);
+      const transport: RoomTransport = new RoomTransport(code, myId, {
+        onStatusChange: setConnectionState,
+        onPeerJoin: peerId => {
+          if (!roomStateRef.current) hello(peerId);
+          else if (isHostRef.current) snapshot(roomStateRef.current, peerId);
+          else pingHost();
         },
-        onPeerLeave: (peerId) => {
-          if (!isHostRef.current || !roomStateRef.current) return;
-          const mappedClientId = peerToClientRef.current.get(peerId);
-          if (!mappedClientId) return;
-          peerToClientRef.current.delete(peerId);
-          const next = cloneState(roomStateRef.current);
-          let changed = false;
-          for (const b of next.boards) {
-            for (const s of b.seats) {
-              if (s && s.clientId === mappedClientId && s.connected) {
-                s.connected = false;
-                changed = true;
-              }
+        onMessage: (msg: NetMessage, peerId: string, from: string) => {
+          const now = Date.now();
+          const local = roomStateRef.current;
+          if (msg.kind === 'STATE' || msg.kind === 'UPDATE') {
+            if (msg.state.roomCode !== code || msg.state.hostClientId !== from) return;
+            if (!local && !findPlayerSeat(msg.state, myId) && !msg.state.spectators.some(sp => sp.clientId === myId)) {
+              hello(peerId);
+              return;
             }
-          }
-          const spec = next.spectators.find((sp) => sp.clientId === mappedClientId);
-          if (spec && spec.connected) {
-            spec.connected = false;
-            changed = true;
-          }
-          if (changed) commitHostState(next);
-        },
-        onMessage: (msg: NetMessage, peerId: string) => {
-          if (msg.kind === 'STATE') {
-            lastHostHeartbeatRef.current = Date.now();
-            setWaitingForHost(false);
-            setJoinTimedOut(false);
-
-            const local = roomStateRef.current;
-            if (isHostRef.current && msg.state.hostClientId !== clientIdRef.current) {
-              // Resolve split-brain deterministically: lower version or lexicographical host ID yields
-              if (
-                local &&
-                (msg.state.version > local.version ||
-                  (msg.state.version === local.version && msg.state.hostClientId < clientIdRef.current))
-              ) {
-                isHostRef.current = false;
-              } else {
+            if (!newerState(local, msg.state)) {
+              if (isHostRef.current && local && from !== myId && local.createdAt === msg.state.createdAt) {
+                snapshot(local, peerId);
+              }
+              return;
+            }
+            const next = msg.kind === 'STATE' ? msg.state : mergeUpdate(local, msg);
+            if (!next) {
+              transport.sendToPeer({ kind: 'PING', clientId: myId, t: now, version: 0, compactUpdates: true }, peerId);
+              return;
+            }
+            isHostRef.current = false;
+            lastHostHeartbeatRef.current = now;
+            if (!local || from !== local.hostClientId) {
+              clockRef.current = next.serverNowMs - now;
+              setClockOffsetMs(clockRef.current);
+              setWaitingForHost(false);
+              setJoinTimedOut(false);
+            }
+            roomStateRef.current = next;
+            setRoomState(next);
+            observeStateEffects(next);
+          } else if (msg.kind === 'ACTION') {
+            if (!isHostRef.current || !local) return;
+            const action = msg.action;
+            const actor = 'profile' in action ? action.profile.clientId
+              : 'clientId' in action ? action.clientId
+              : action.type === 'CHAT' ? action.message.senderClientId : from;
+            if (actor !== from) return;
+            if (action.type === 'ROLL_DICE' || action.type === 'MOVE_TOKEN') {
+              const board = local.boards[action.boardId];
+              if (!board) return;
+              // Older open tabs do not send a turn id and require full snapshots.
+              if (!action.turnId && !compactPeers.current.has(from)) action.turnId = turnId(local, board);
+              if (!isCurrentTurn(local, action)) {
+                snapshot(local, peerId);
                 return;
               }
             }
-
-            if (!local || msg.state.version > local.version || msg.state.hostClientId !== local.hostClientId) {
-              setClockOffsetMs(msg.state.serverNowMs - Date.now());
-              roomStateRef.current = msg.state;
-              setRoomState(msg.state);
-              observeStateEffects(msg.state);
-            } else if (msg.state.version === local.version) {
-              // Skip redundant setRoomState so live rAF pawn hops & dice spins are NEVER interrupted by heartbeats!
-              setClockOffsetMs(msg.state.serverNowMs - Date.now());
-            }
-          } else if (msg.kind === 'ACTION') {
-            if (isHostRef.current) {
-              void processHostAction(msg.action, peerId);
-            } else if (msg.action.type === 'REACTION') {
-              addReactionLocal(msg.action.reaction);
-            }
-          } else if (msg.kind === 'REACTION') {
+            void processHostAction(action, peerId);
+          } else if (msg.kind === 'REACTION' && from === local?.hostClientId) {
             addReactionLocal(msg.reaction);
           } else if (msg.kind === 'REJECT') {
-            if (msg.targetClientId === clientIdRef.current) {
-              pushToast(msg.message, 'warn');
-            }
+            if (msg.targetClientId === myId) pushToast(msg.message, 'warn');
           } else if (msg.kind === 'HOST_HANDOFF') {
-            lastHostHeartbeatRef.current = Date.now();
-            if (msg.nextHostClientId === clientIdRef.current && !isHostRef.current) {
-              isHostRef.current = true;
-              const migrated = cloneState(msg.state);
-              migrated.hostClientId = clientIdRef.current;
-              void Promise.all(
-                migrated.boards.map(async (b) => {
-                  const pair = await ensureHostSeed(b.boardId);
-                  b.nextCommitHash = pair.commitHash;
-                }),
-              ).then(() => {
-                commitHostState(migrated);
-              });
+            if (local && from === local.hostClientId && msg.nextHostClientId === myId &&
+                msg.state.hostClientId === myId && msg.state.createdAt === local.createdAt &&
+                msg.state.version > local.version) void becomeHost(msg.state);
+          } else if (msg.kind === 'PING' && msg.clientId === from) {
+            lastSeenByClientRef.current.set(from, now);
+            if (msg.compactUpdates) compactPeers.current.add(from);
+            if (!isHostRef.current || !local) return;
+            transport.sendToPeer({ kind: 'PONG', targetClientId: from, t: msg.t, serverNowMs: now }, peerId);
+            const seat = findPlayerSeat(local, from);
+            if (seat && seat.seat.status === 'active' && !seat.seat.connected) {
+              const next = cloneState(local);
+              const restored = next.boards[seat.boardId].seats[seat.seat.seatIndex]!;
+              restored.connected = true;
+              restored.disconnectedAtMs = null;
+              pushChatSystem(next, `${restored.emoji} ${restored.name} reconnected`, now);
+              commitHostState(next, true);
+            } else if (msg.version !== local.version || (msg.hostClientId && msg.hostClientId !== myId)) {
+              snapshot(local, peerId);
             }
-          } else if (msg.kind === 'PING') {
-            lastSeenByClientRef.current.set(msg.clientId, Date.now());
-            if (isHostRef.current) {
-              transport.sendToPeer({ kind: 'PONG', t: msg.t, serverNowMs: Date.now() }, peerId);
-              // Self-heal dropped WebRTC packets immediately if peer is behind on version!
-              const hostState = roomStateRef.current;
-              if (hostState && msg.version !== undefined && msg.version < hostState.version) {
-                transport.sendToPeer(
-                  { kind: 'STATE', state: { ...hostState, serverNowMs: Date.now() } },
-                  peerId,
-                );
-              }
+          } else if (msg.kind === 'PONG' && from === local?.hostClientId &&
+                     (!msg.targetClientId || msg.targetClientId === myId)) {
+            const rtt = now - msg.t;
+            if (rtt < 0 || rtt > 2500) return;
+            lastHostHeartbeatRef.current = now;
+            const offset = Math.round(msg.serverNowMs + rtt / 2 - now);
+            if (Math.abs(offset - clockRef.current) > 60) {
+              clockRef.current = offset;
+              setClockOffsetMs(offset);
             }
-          } else if (msg.kind === 'PONG') {
-            lastHostHeartbeatRef.current = Date.now();
-            const rtt = Date.now() - msg.t;
-            setClockOffsetMs(msg.serverNowMs + rtt / 2 - Date.now());
           }
         },
       });
@@ -888,7 +959,7 @@ export function useRoomController() {
       transportRef.current = transport;
       transport.start();
     },
-    [addReactionLocal, commitHostState, observeStateEffects, processHostAction, pushToast],
+    [addReactionLocal, becomeHost, commitHostState, observeStateEffects, pingHost, processHostAction, pushToast],
   );
 
   // Create a brand new online room (host)
@@ -945,18 +1016,20 @@ export function useRoomController() {
       setRoomState(null);
 
       connectToRoom(code, false, { wantsSpectate });
-      // Fast burst HELLO handshake so joining takes ~0.5–1.5s instead of waiting 1s+!
+      // Start local discovery while the WebRTC connection opens.
       const helloPayload: NetMessage = {
         kind: 'ACTION',
         action: {
           type: 'HELLO',
+          compactUpdates: true,
           profile: { clientId: clientIdRef.current, name: prof.name.trim(), emoji: prof.emoji },
           wantsSpectate,
         },
       };
-      for (const delay of [60, 260, 620]) {
+      const joining = transportRef.current;
+      for (const delay of [0, 280]) {
         window.setTimeout(() => {
-          if (!roomStateRef.current) transportRef.current?.broadcast(helloPayload);
+          if (!roomStateRef.current && transportRef.current === joining) joining?.broadcast(helloPayload);
         }, delay);
       }
     },
@@ -969,21 +1042,8 @@ export function useRoomController() {
     const myId = clientIdRef.current;
     if (current && transportRef.current) {
       if (isHostRef.current) {
-        const candidates: Array<{ clientId: string; joinedAt: number }> = [];
-        for (const b of current.boards) {
-          for (const s of b.seats) {
-            if (s && s.connected && s.clientId !== myId && s.status === 'active') {
-              candidates.push({ clientId: s.clientId, joinedAt: s.joinedAt });
-            }
-          }
-        }
-        for (const sp of current.spectators) {
-          if (sp.connected && sp.clientId !== myId) {
-            candidates.push({ clientId: sp.clientId, joinedAt: sp.joinedAt });
-          }
-        }
-        candidates.sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId));
-        if (candidates[0]) {
+        const successor = nextHost(current);
+        if (successor) {
           const next = cloneState(current);
           if (next.phase === 'lobby') {
             for (const b of next.boards) {
@@ -1005,12 +1065,13 @@ export function useRoomController() {
               checkRoomCompletion(next);
             }
           }
+          next.spectators = next.spectators.filter(sp => sp.clientId !== myId);
           next.version += 1;
-          next.hostClientId = candidates[0].clientId;
+          next.hostClientId = successor;
           transportRef.current.broadcast({
             kind: 'HOST_HANDOFF',
             state: next,
-            nextHostClientId: candidates[0].clientId,
+            nextHostClientId: successor,
           });
         }
       } else {
@@ -1023,6 +1084,8 @@ export function useRoomController() {
 
     transportRef.current?.destroy();
     transportRef.current = null;
+    setReactions([]);
+    setToasts([]);
     isHostRef.current = false;
     roomStateRef.current = null;
     setRoomState(null);
@@ -1035,26 +1098,14 @@ export function useRoomController() {
 
   // Notify peers cleanly if user closes tab / refreshes mid-match (soft disconnect -> reconnectable!)
   useEffect(() => {
-    const onPageHide = () => {
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
       const current = roomStateRef.current;
       const myId = clientIdRef.current;
       if (!transportRef.current || !current) return;
       if (isHostRef.current) {
-        const candidates: Array<{ clientId: string; joinedAt: number }> = [];
-        for (const b of current.boards) {
-          for (const s of b.seats) {
-            if (s && s.connected && s.clientId !== myId && s.status === 'active') {
-              candidates.push({ clientId: s.clientId, joinedAt: s.joinedAt });
-            }
-          }
-        }
-        for (const sp of current.spectators) {
-          if (sp.connected && sp.clientId !== myId) {
-            candidates.push({ clientId: sp.clientId, joinedAt: sp.joinedAt });
-          }
-        }
-        candidates.sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId));
-        if (candidates[0]) {
+        const successor = nextHost(current);
+        if (successor) {
           const next = cloneState(current);
           const found = findPlayerSeat(next, myId);
           if (found) {
@@ -1062,12 +1113,13 @@ export function useRoomController() {
             found.seat.disconnectedAtMs = Date.now();
             pushChatSystem(next, `${found.seat.emoji} ${found.seat.name} disconnected`, Date.now());
           }
+          next.spectators = next.spectators.filter(sp => sp.clientId !== myId);
           next.version += 1;
-          next.hostClientId = candidates[0].clientId;
+          next.hostClientId = successor;
           transportRef.current.broadcast({
             kind: 'HOST_HANDOFF',
             state: next,
-            nextHostClientId: candidates[0].clientId,
+            nextHostClientId: successor,
           });
         }
       } else {
@@ -1099,166 +1151,123 @@ export function useRoomController() {
         kind: 'ACTION',
         action: {
           type: 'HELLO',
+          compactUpdates: true,
           profile: profileRef.current,
+          wantsSpectate: wantsSpectateRef.current,
         },
       });
     }, 650);
     return () => window.clearInterval(interval);
   }, [waitingForHost]);
 
-  // Host simulation ticker (auto-play, no-move pass, turn expiration) + Peer heartbeat / host migration
+  // Sleep until the next actual board deadline. A chat update can reschedule
+  // this callback, but the absolute due time remains the same.
+  useEffect(() => {
+    if (!isHostRef.current || roomState?.phase !== 'playing') return;
+    const due = Math.min(...roomState.boards.map(board => board.status === 'playing'
+      ? board.autoPlayPendingAtMs ?? board.noMovePassAtMs ?? board.turnDeadlineMs : Infinity));
+    if (!Number.isFinite(due)) return;
+    let timer: number;
+    const run = () => {
+      if (!isHostRef.current || roomStateRef.current !== roomState) return;
+      const now = Date.now();
+      if (now < due) {
+        timer = window.setTimeout(run, due - now);
+        return;
+      }
+      const next = cloneState(roomState);
+      const seconds = next.config.turnTimerSec;
+      for (const board of next.boards) {
+        if (board.status !== 'playing') continue;
+        const seat = board.seats[board.turnSeatIndex];
+        if (board.autoPlayPendingAtMs !== null && board.autoPlayTokenIndex !== null && now >= board.autoPlayPendingAtMs) {
+          moveInRoom(next, board, board.autoPlayTokenIndex, now, true);
+        } else if (board.noMovePassAtMs !== null && now >= board.noMovePassAtMs) {
+          advanceTurn(board, seconds, now);
+        } else if (now >= board.turnDeadlineMs && applyTurnTimeoutToBoard(board, seconds, now)) {
+          if (seat && !seat.connected && seat.status === 'active' &&
+              seat.missedTurns >= DISCONNECT_AUTO_REMOVE_MISSES) {
+            applyPlayerLeaveToBoard(board, seat.seatIndex, 'disconnected', seconds, now);
+            pushChatSystem(next, `${seat.emoji} ${seat.name} removed (connection lost)`, now);
+          }
+        }
+      }
+      checkRoomCompletion(next);
+      commitHostState(next);
+    };
+    timer = window.setTimeout(run, Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [roomState, commitHostState]);
+
+  // Pings carry the last applied version. A host only sends full state to a
+  // peer that missed a change, never to the entire room on an idle timer.
   useEffect(() => {
     if (!roomState) return;
-    const tick = window.setInterval(() => {
+    const myId = clientIdRef.current;
+    const resume = () => {
+      if (document.hidden) return;
+      lastHostHeartbeatRef.current = Date.now();
+      pingHost();
+    };
+    let lastTick = Date.now();
+    const tick = () => {
       const current = roomStateRef.current;
       if (!current) return;
       const now = Date.now();
-
-      if (isHostRef.current) {
-        if (current.phase === 'playing') {
-          let dirty = false;
-          const next = cloneState(current);
-          for (const board of next.boards) {
-            if (board.status !== 'playing') continue;
-            if (
-              board.autoPlayPendingAtMs !== null &&
-              board.autoPlayTokenIndex !== null &&
-              now >= board.autoPlayPendingAtMs
-            ) {
-              const moved = applyTokenMoveToBoard(
-                board,
-                board.turnSeatIndex,
-                board.autoPlayTokenIndex,
-                next.config.turnTimerSec,
-                now,
-                true,
-                board.autoPlayReason ?? 'only_move',
-              );
-              if (moved) dirty = true;
-            } else if (board.noMovePassAtMs !== null && now >= board.noMovePassAtMs) {
-              // Skip turn cleanly after 3-sixes or no legal moves
-              const seat = board.seats[board.turnSeatIndex];
-              if (seat) {
-                board.noMovePassAtMs = null;
-                applyTurnPassHelper(board, next.config.turnTimerSec, now);
-                dirty = true;
-              }
-            } else if (now >= board.turnDeadlineMs) {
-              const timedOut = applyTurnTimeoutToBoard(board, next.config.turnTimerSec, now);
-              if (timedOut) {
-                dirty = true;
-                const prevSeatIdx = board.events.at(-1)?.seatIndex;
-                const timedOutSeat = prevSeatIdx !== undefined ? board.seats[prevSeatIdx] : null;
-                if (
-                  timedOutSeat &&
-                  !timedOutSeat.connected &&
-                  timedOutSeat.status === 'active' &&
-                  timedOutSeat.missedTurns >= DISCONNECT_AUTO_REMOVE_MISSES
-                ) {
-                  applyPlayerLeaveToBoard(
-                    board,
-                    timedOutSeat.seatIndex,
-                    'disconnected',
-                    next.config.turnTimerSec,
-                    now,
-                  );
-                  pushChatSystem(
-                    next,
-                    `${timedOutSeat.emoji} ${timedOutSeat.name} removed (connection lost)`,
-                    now,
-                  );
-                }
-              }
-            }
-          }
-
-          // Stale connection sweep (players AND spectators — also catches closed BroadcastChannel tabs!)
-          for (const b of next.boards) {
-            for (const s of b.seats) {
-              if (!s || s.clientId === clientIdRef.current || s.status !== 'active') continue;
-              const seen = lastSeenByClientRef.current.get(s.clientId);
-              if (seen && s.connected && now - seen > 7500) {
-                s.connected = false;
-                s.disconnectedAtMs = now;
-                pushChatSystem(next, `${s.emoji} ${s.name} disconnected`, now);
-                pushToast(`${s.emoji} ${s.name} disconnected`, 'warn');
-                dirty = true;
-              }
-            }
-          }
-
-          const beforeSpecs = next.spectators.length;
-          next.spectators = next.spectators.filter((sp) => {
-            if (sp.clientId === clientIdRef.current) return true;
-            const seen = lastSeenByClientRef.current.get(sp.clientId);
-            if (seen && now - seen > 12000) return false;
-            return true;
-          });
-          if (next.spectators.length !== beforeSpecs) {
-            dirty = true;
-          }
-
-          if (dirty) {
-            checkRoomCompletion(next);
-            commitHostState(next);
-          }
-        }
-      } else {
-        // Non-host sends heartbeat & monitors host migration
-        if (now - lastHostHeartbeatRef.current > 4500) {
-          // Elect deterministic replacement host
-          const candidates: Array<{ clientId: string; joinedAt: number }> = [];
-          for (const b of current.boards) {
-            for (const s of b.seats) {
-              if (s && s.connected) candidates.push({ clientId: s.clientId, joinedAt: s.joinedAt });
-            }
-          }
-          for (const sp of current.spectators) {
-            if (sp.connected) candidates.push({ clientId: sp.clientId, joinedAt: sp.joinedAt });
-          }
-          candidates.sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId));
-          if (candidates[0]?.clientId === clientIdRef.current) {
-            isHostRef.current = true;
-            const migrated = cloneState(current);
-            migrated.hostClientId = clientIdRef.current;
-            void Promise.all(
-              migrated.boards.map(async (b) => {
-                const pair = await ensureHostSeed(b.boardId);
-                b.nextCommitHash = pair.commitHash;
-              }),
-            ).then(() => {
-              commitHostState(migrated);
-              pushToast('Host left — you are now hosting smoothly!', 'info');
-            });
-          } else {
-            lastHostHeartbeatRef.current = now;
-          }
-        }
-      }
-    }, 180);
-    return () => window.clearInterval(tick);
-  }, [commitHostState, ensureHostSeed, pushToast, roomState !== null]);
-
-  // Fast keep-alive & self-healing version sync ping
-  useEffect(() => {
-    if (!roomState) return;
-    const pingTimer = window.setInterval(() => {
+      const suspended = now - lastTick > 5000;
+      lastTick = now;
       if (!isHostRef.current) {
-        transportRef.current?.broadcast({
-          kind: 'PING',
-          clientId: clientIdRef.current,
-          t: Date.now(),
-          version: roomStateRef.current?.version,
-        });
-      } else if (roomStateRef.current) {
-        transportRef.current?.broadcast({
-          kind: 'STATE',
-          state: { ...roomStateRef.current, serverNowMs: Date.now() },
-        });
+        pingHost();
+        if (suspended) lastHostHeartbeatRef.current = now;
+        if (now - lastHostHeartbeatRef.current > 7000 && !migratingRef.current && navigator.onLine) {
+          const isLive = (id: string) => now - (lastSeenByClientRef.current.get(id) ?? 0) < 6000;
+          const successor = nextHost(current, id => id === myId || isLive(id));
+          // An isolated guest must not take over an otherwise connected group.
+          const other = nextHost(current, id => id !== myId);
+          if (successor === myId && (!other || nextHost(current, isLive))) void becomeHost(current);
+        }
+        return;
       }
-    }, 1100);
-    return () => window.clearInterval(pingTimer);
-  }, [roomState !== null]);
+      if (suspended) return;
+
+      // With multiple network routes a peer leave event alone is inconclusive.
+      // Wait for missed heartbeats before committing a presence change.
+      let next: RoomState | undefined;
+      for (const board of current.boards) {
+        for (const seat of board.seats) {
+          if (!seat?.connected || seat.clientId === myId || seat.status !== 'active') continue;
+          const seen = lastSeenByClientRef.current.get(seat.clientId);
+          if (!seen || now - seen <= 9500) continue;
+          next ??= cloneState(current);
+          const seats = next.boards[board.boardId].seats;
+          if (current.phase === 'lobby') seats[seat.seatIndex] = null;
+          else {
+            const offline = seats[seat.seatIndex]!;
+            offline.connected = false;
+            offline.disconnectedAtMs = now;
+          }
+          pushChatSystem(next, `${seat.emoji} ${seat.name} disconnected`, now);
+          pushToast(`${seat.emoji} ${seat.name} disconnected`, 'warn');
+        }
+      }
+      for (const sp of current.spectators) {
+        const seen = lastSeenByClientRef.current.get(sp.clientId);
+        if (sp.clientId === myId || !seen || now - seen <= 12000) continue;
+        next ??= cloneState(current);
+        next.spectators = next.spectators.filter(s => s.clientId !== sp.clientId);
+      }
+      if (next) commitHostState(next);
+    };
+    pingHost();
+    const interval = window.setInterval(tick, 1100);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+    };
+  }, [becomeHost, commitHostState, pingHost, pushToast, roomState !== null]);
 
   // Convenience action helpers
   const claimSeat = useCallback(
@@ -1290,18 +1299,21 @@ export function useRoomController() {
   const rollDice = useCallback(
     (boardId: number) => {
       sfx.unlock();
-      const nonce = generateSeed(12);
-      sendAction({ type: 'ROLL_DICE', clientId: clientIdRef.current, boardId, clientNonce: nonce });
+      if (!roomState) return;
+      sendAction({ type: 'ROLL_DICE', clientId: clientIdRef.current, boardId,
+        turnId: turnId(roomState, roomState.boards[boardId]), clientNonce: generateSeed(12) });
     },
-    [sendAction],
+    [sendAction, roomState],
   );
 
   const moveToken = useCallback(
     (boardId: number, tokenIndex: number) => {
       sfx.unlock();
-      sendAction({ type: 'MOVE_TOKEN', clientId: clientIdRef.current, boardId, tokenIndex });
+      if (!roomState) return;
+      sendAction({ type: 'MOVE_TOKEN', clientId: clientIdRef.current, boardId,
+        turnId: turnId(roomState, roomState.boards[boardId]), tokenIndex });
     },
-    [sendAction],
+    [sendAction, roomState],
   );
 
   const kickPlayer = useCallback(
@@ -1414,9 +1426,4 @@ export function useRoomController() {
     sendChat,
     pushToast,
   };
-}
-
-// Local helper calling advanceTurn cleanly without double-counting miss
-function applyTurnPassHelper(board: RoomState['boards'][number], turnTimerSec: number, now: number) {
-  advanceTurn(board, turnTimerSec, now, board.turnSeatIndex);
 }

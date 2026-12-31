@@ -13,25 +13,31 @@ interface PodiumModalProps {
 
 export function PodiumModal({ roomState, isHost, onRematch, onLeave }: PodiumModalProps) {
   useEffect(() => {
-    const end = Date.now() + 2600;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let frameId: number;
+    const end = performance.now() + 2200;
     const burst = () => {
       confetti({
-        particleCount: 4,
+        particleCount: 2,
         angle: 60,
         spread: 60,
         origin: { x: 0, y: 0.7 },
         colors: ['#F5B942', '#FF6B6B', '#4ADE80', '#60A5FA', '#C084FC'],
       });
       confetti({
-        particleCount: 4,
+        particleCount: 2,
         angle: 120,
         spread: 60,
         origin: { x: 1, y: 0.7 },
         colors: ['#F5B942', '#FF6B6B', '#4ADE80', '#60A5FA', '#C084FC'],
       });
-      if (Date.now() < end) requestAnimationFrame(burst);
+      if (performance.now() < end) frameId = requestAnimationFrame(burst);
     };
-    burst();
+    frameId = requestAnimationFrame(burst);
+    return () => {
+      cancelAnimationFrame(frameId);
+      confetti.reset();
+    };
   }, []);
 
   const board = roomState.boards[0];

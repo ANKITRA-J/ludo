@@ -93,7 +93,7 @@ export interface BoardState {
   turnDeadlineMs: number;
   /** Commit hash for the NEXT roll on this board (provably fair) */
   nextCommitHash: string;
-  /** Previous roll reveal history (kept capped at last 40 rolls for fast sync) */
+  /** Previous roll reveal history (kept capped at last 80 rolls for fast sync) */
   fairnessLog: DiceRollRecord[];
   lastMove: LastMoveInfo | null;
   finishOrder: number[]; // seatIndices in order
@@ -123,6 +123,7 @@ export interface SpectatorEntry {
 export interface ChatMessage {
   id: string;
   kind: 'chat' | 'system';
+  revealAfterRoll?: string;
   senderClientId?: string;
   senderName: string;
   senderEmoji: string;
@@ -136,6 +137,7 @@ export interface RoomState {
   roomCode: string;
   version: number;
   hostClientId: string;
+  hostEpoch?: number;
   phase: RoomPhase;
   config: RoomConfig;
   boards: BoardState[];
@@ -159,13 +161,13 @@ export interface ReactionMessage {
 
 // Client -> Host intents
 export type ClientAction =
-  | { type: 'HELLO'; profile: PlayerProfile; wantsSpectate?: boolean; preferBoardId?: number; preferSeatIndex?: number }
+  | { type: 'HELLO'; compactUpdates?: boolean; profile: PlayerProfile; wantsSpectate?: boolean; preferBoardId?: number; preferSeatIndex?: number }
   | { type: 'CLAIM_SEAT'; profile: PlayerProfile; boardId: number; seatIndex: number }
   | { type: 'BECOME_SPECTATOR'; clientId: string }
   | { type: 'UPDATE_CONFIG'; clientId: string; config: Partial<RoomConfig> }
   | { type: 'START_MATCH'; clientId: string }
-  | { type: 'ROLL_DICE'; clientId: string; boardId: number; clientNonce: string }
-  | { type: 'MOVE_TOKEN'; clientId: string; boardId: number; tokenIndex: number }
+  | { type: 'ROLL_DICE'; turnId: string; clientId: string; boardId: number; clientNonce: string }
+  | { type: 'MOVE_TOKEN'; turnId: string; clientId: string; boardId: number; tokenIndex: number }
   | { type: 'KICK_PLAYER'; clientId: string; boardId: number; targetSeatIndex: number }
   | { type: 'REMATCH'; clientId: string }
   | { type: 'REACTION'; reaction: ReactionMessage }
@@ -175,10 +177,12 @@ export type ClientAction =
 // Host <-> Peer envelopes
 export type NetMessage =
   | { kind: 'STATE'; state: RoomState }
+  // A full board position, with only the new chat, event and roll records.
+  | { kind: 'UPDATE'; baseVersion: number; state: RoomState }
   | { kind: 'ACTION'; action: ClientAction }
   | { kind: 'REACTION'; reaction: ReactionMessage }
   | { kind: 'CHAT'; message: ChatMessage }
   | { kind: 'HOST_HANDOFF'; state: RoomState; nextHostClientId: string }
-  | { kind: 'PING'; clientId: string; t: number; version?: number }
-  | { kind: 'PONG'; t: number; serverNowMs: number }
+  | { kind: 'PING'; compactUpdates?: boolean; hostClientId?: string; clientId: string; t: number; version?: number }
+  | { kind: 'PONG'; targetClientId?: string; t: number; serverNowMs: number }
   | { kind: 'REJECT'; targetClientId: string; message: string };

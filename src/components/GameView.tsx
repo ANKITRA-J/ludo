@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Crown,
+  Dices,
   Eye,
   LogOut,
   MessageSquare,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { BoardSeat, ReactionMessage, RoomState } from '../types/game';
 import { getSeatColor } from '../game/colors';
+import { rollId } from '../game/rules';
 import { buildInviteUrl } from '../net/roomUrl';
 import { sfx } from '../audio/sfx';
 import { LudoBoard } from './LudoBoard';
@@ -60,33 +62,33 @@ export function GameView({
   const [showFairness, setShowFairness] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [dieSpinning, setDieSpinning] = useState(false);
 
   const board = roomState.boards[0];
   const chatMessages = roomState.chat ?? [];
-  const lastRollSeqRef = useRef<number>(board.rollSeq);
-  const lastSeenChatCountRef = useRef<number>(chatMessages.length);
+  const currentRoll = rollId(roomState, board);
+  const [settledRoll, setSettledRoll] = useState(currentRoll);
+  const onRollSettled = useCallback(() => setSettledRoll(currentRoll), [currentRoll]);
+  const lastChatId = useRef(chatMessages.at(-1)?.id);
 
-  // Sync top pill "Rolling…" cleanly to the exact 760ms canvas 3D physics die throw!
-  useEffect(() => {
-    if (board.rollSeq === 0 || board.rollSeq === lastRollSeqRef.current) return;
-    lastRollSeqRef.current = board.rollSeq;
-    setDieSpinning(true);
-    const done = window.setTimeout(() => setDieSpinning(false), 760);
-    return () => window.clearTimeout(done);
-  }, [board.rollSeq]);
+  // One animation window for the canvas, hints, and input. A superseding move
+  // or pass settles the die immediately, even if the roll arrived late.
+  const dieSpinning = board.turnPhase === 'await_move' && currentRoll !== settledRoll;
+  // Keep the append-only history and unread tracking intact. Each screen
+  // reveals the system line on its own landing frame, even after a resync.
+  const visibleChat = dieSpinning
+    ? chatMessages.filter(m => m.kind !== 'system' || m.revealAfterRoll !== currentRoll)
+    : chatMessages;
 
-  // Track unread player chat messages when mobile/tablet drawer is closed
+  // A capped chat log can receive a new message without changing length.
   useEffect(() => {
-    if (chatMessages.length > lastSeenChatCountRef.current) {
-      const added = chatMessages.slice(lastSeenChatCountRef.current);
-      const userMsgs = added.filter((m) => m.kind === 'chat' && m.senderClientId !== myClientId).length;
-      if (!chatOpen && userMsgs > 0) {
-        setUnreadCount((c) => c + userMsgs);
-      }
-      lastSeenChatCountRef.current = chatMessages.length;
-    }
-  }, [chatMessages.length, chatOpen, myClientId]);
+    const last = chatMessages.at(-1)?.id;
+    if (lastChatId.current === last) return;
+    const start = chatMessages.findIndex(m => m.id === lastChatId.current) + 1;
+    lastChatId.current = last;
+    if (chatOpen) return;
+    const unread = chatMessages.slice(start).filter(m => m.kind === 'chat' && m.senderClientId !== myClientId);
+    if (unread.length) setUnreadCount(c => c + unread.length);
+  }, [chatMessages, chatOpen, myClientId]);
 
   const activeSeat = board.seats[board.turnSeatIndex];
   const activeColor = getSeatColor(activeSeat?.colorIndex ?? 0);
@@ -101,7 +103,8 @@ export function GameView({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.defaultPrevented || e.repeat || chatOpen || showFairness ||
+          (e.target instanceof Element && e.target.closest('input, textarea, button, select, [role="button"]'))) return;
       if ((e.code === 'Space' || e.code === 'Enter') && isMyTurnToRoll) {
         e.preventDefault();
         sfx.unlock();
@@ -110,7 +113,7 @@ export function GameView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isMyTurnToRoll, onRollDice, board.boardId]);
+  }, [isMyTurnToRoll, onRollDice, board.boardId, chatOpen, showFairness]);
 
   const copyLink = async () => {
     const url = buildInviteUrl(roomState.roomCode);
@@ -125,7 +128,7 @@ export function GameView({
 
   const occupiedSeats = board.seats.filter((s): s is BoardSeat => s !== null);
   const half = Math.ceil(occupiedSeats.length / 2);
-  const leftSeats = occupiedSeats.slice(0, half);
+  const leftSeats = occupiedSeats.slice(0, half).reverse();
   const rightSeats = occupiedSeats.slice(half);
   const boardReactions = reactions.filter((r) => r.boardId === board.boardId);
 
@@ -159,7 +162,7 @@ export function GameView({
       : isMyTurnToRoll
       ? 'Tap center die to roll'
       : activeSeat
-      ? `${activeSeat.emoji} ${activeSeat.name}`
+      ? `${activeSeat.emoji} ${activeSeat.name}’s turn`
       : '';
 
   return (
@@ -199,13 +202,15 @@ export function GameView({
           </button>
 
           {isSpectator && (
-            <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.1] text-[10px] font-semibold text-white/75">
-              <Eye className="w-3 h-3" /> Spectating
+            <span title="Spectating" className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.1] text-[10px] font-semibold text-white/75">
+              <Eye className="w-3 h-3" /> <span className="hidden min-[410px]:inline">Spectating</span>
             </span>
           )}
         </div>
 
-        <div className="hidden md:flex items-center px-3.5 py-1 rounded-full apple-pill text-[12px] font-semibold text-white/85">
+        <div className="hidden lg:flex items-center px-4 py-1.5 rounded-full apple-pill text-[13px] font-semibold"
+          role="status"
+          style={{ color: activeColor.light, borderColor: activeColor.glow }}>
           {statusText}
         </div>
 
@@ -262,9 +267,9 @@ export function GameView({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row items-stretch gap-2 lg:gap-4 px-2.5 sm:px-4 pb-2.5 max-w-[1520px] w-full mx-auto relative z-10">
+      <div className="flex-1 min-h-0 flex flex-col justify-center lg:flex-row items-stretch gap-3 lg:gap-4 px-2.5 sm:px-4 pb-2.5 max-w-[1520px] w-full mx-auto relative z-10">
         {/* Mobile compact player strip */}
-        <div className="flex lg:hidden gap-2 overflow-x-auto slim-scroll pb-0.5 shrink-0">
+        <div className="mobile-seats flex lg:hidden gap-2 overflow-x-auto slim-scroll py-1 px-0.5 shrink-0">
           {occupiedSeats.map((seat) => (
             <PlayerCard
               key={seat.seatIndex}
@@ -299,9 +304,12 @@ export function GameView({
         </aside>
 
         {/* Center Hero Board */}
-        <main className="flex-1 min-h-0 min-w-0 flex items-center justify-center">
-          <div className="w-full h-full max-h-[calc(100dvh-166px)] lg:max-h-[calc(100dvh-76px)] flex items-center justify-center">
+        <main className="h-[calc(100vw-20px)] lg:h-auto lg:flex-1 min-h-0 min-w-0 flex items-center justify-center">
+          <div className="w-full h-full lg:max-h-[calc(100dvh-76px)] flex items-center justify-center">
             <LudoBoard
+              key={`${roomState.matchNumber}:${board.boardId}`}
+              dieSpinning={dieSpinning}
+              onRollSettled={onRollSettled}
               board={board}
               myClientId={myClientId}
               clockOffsetMs={clockOffsetMs}
@@ -336,17 +344,28 @@ export function GameView({
         {/* Persistent Side Chat History Panel on Wide Desktop (xl+) */}
         <aside className="hidden xl:flex flex-col w-64 shrink-0 py-1 min-h-0">
           <ChatPanel
-            messages={chatMessages}
+            messages={visibleChat}
             myClientId={myClientId}
             onSend={onSendChat}
           />
         </aside>
 
-        {/* Mobile quiet status bar + reaction popover (hide status text at md+ where top-center pill displays) */}
-        <div className="flex lg:hidden items-center justify-between gap-2 px-1 shrink-0">
-          <div className="md:invisible px-3 py-1.5 rounded-full apple-pill text-[12px] font-semibold text-white/85 truncate">
-            {statusText}
-          </div>
+        <div className="flex lg:hidden items-center gap-3 px-1 shrink-0">
+          {isMyTurnToRoll ? (
+            <button
+              type="button"
+              onClick={() => onRollDice(board.boardId)}
+              className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl text-sm font-bold text-[#070c1b] active:scale-[.98] transition-transform"
+              style={{ backgroundColor: activeColor.light, boxShadow: `0 4px 24px -6px ${activeColor.glow}` }}
+            >
+              <Dices className="w-5 h-5" /> Roll dice
+            </button>
+          ) : (
+            <div role="status" className="flex-1 h-11 leading-[42px] text-center rounded-2xl apple-pill text-[13px] font-semibold truncate"
+              style={{ color: activeColor.light, borderColor: activeColor.glow }}>
+              {statusText}
+            </div>
+          )}
           <ReactionsBar onSend={(em) => onSendReaction(board.boardId, em)} />
         </div>
 
@@ -367,7 +386,7 @@ export function GameView({
             onClick={(e) => e.stopPropagation()}
           >
             <ChatPanel
-              messages={chatMessages}
+              messages={visibleChat}
               myClientId={myClientId}
               onSend={onSendChat}
               onClose={() => setChatOpen(false)}

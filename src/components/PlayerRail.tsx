@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Ban, Check, WifiOff } from 'lucide-react';
 import type { BoardSeat, BoardState } from '../types/game';
 import { getSeatColor } from '../game/colors';
@@ -29,18 +29,36 @@ export function PlayerCard({
   onKick,
   compact = false,
 }: PlayerCardProps) {
+  const card = useRef<HTMLDivElement>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const color = getSeatColor(seat.colorIndex);
   const geom = getBoardGeometry(board.seatsPerBoard);
 
   useEffect(() => {
     if (!isActive || board.status !== 'playing') return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 120);
-    return () => window.clearInterval(id);
-  }, [isActive, board.status]);
+    // Only the visible strip or rail needs a timer and urgent sound.
+    const desktop = window.matchMedia('(min-width: 64rem)');
+    let id: number | undefined;
+    const update = () => {
+      window.clearInterval(id);
+      if (desktop.matches === compact) return;
+      if (compact) card.current?.scrollIntoView({
+        inline: 'nearest', block: 'nearest',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
+      setNowMs(Date.now());
+      id = window.setInterval(() => setNowMs(Date.now()), 250);
+    };
+    update();
+    desktop.addEventListener('change', update);
+    return () => {
+      window.clearInterval(id);
+      desktop.removeEventListener('change', update);
+    };
+  }, [compact, isActive, board.status]);
 
   const remainingMs = isActive ? Math.max(0, board.turnDeadlineMs - (nowMs + clockOffsetMs)) : 0;
-  const remainingSec = Math.ceil(remainingMs / 1000);
+  const remainingSec = Math.min(turnTimerSec, Math.ceil(remainingMs / 1000));
   const ratio = isActive ? Math.min(1, remainingMs / (turnTimerSec * 1000)) : 0;
   const urgent =
     isActive &&
@@ -49,7 +67,7 @@ export function PlayerCard({
     board.noMovePassAtMs === null;
 
   useEffect(() => {
-    if (urgent && remainingSec > 0 && isMe) {
+    if (urgent && remainingSec > 0 && isMe && card.current?.offsetWidth) {
       sfx.playUrgentTick();
     }
   }, [urgent, remainingSec, isMe]);
@@ -75,18 +93,23 @@ export function PlayerCard({
 
   return (
     <div
+      ref={card}
       className={`relative rounded-2xl transition-all duration-200 ${
-        compact ? 'min-w-[144px] px-2.5 py-2 shrink-0' : 'px-3 py-2.5'
+        compact ? 'min-w-[143px] grow px-2 py-2 shrink-0' : 'px-3 py-2.5'
       } ${
         isGone
           ? 'bg-white/[0.03] border border-white/[0.05] opacity-40'
           : isActive
-          ? 'bg-[#22252f]/95 border border-white/[0.2] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.8)] scale-[1.02]'
+          ? 'bg-[#101932] border'
           : 'apple-pill'
       }`}
       style={
         isActive && seat.status === 'active'
-          ? { boxShadow: `0 14px 34px -14px rgba(0,0,0,0.85), 0 0 0 1px ${color.primary}66` }
+          ? {
+              backgroundImage: `linear-gradient(110deg, ${color.soft}, transparent)`,
+              borderColor: color.primary,
+              boxShadow: `inset 0 0 15px ${color.soft}`,
+            }
           : undefined
       }
     >
@@ -112,7 +135,7 @@ export function PlayerCard({
                 strokeLinecap="round"
                 strokeDasharray={ringCirc}
                 strokeDashoffset={ringCirc * (1 - ratio)}
-                className="transition-[stroke-dashoffset] duration-150 linear"
+                className="transition-[stroke-dashoffset] duration-300 ease-linear"
               />
             )}
           </svg>
@@ -157,7 +180,7 @@ export function PlayerCard({
             ) : isActive ? (
               <span
                 className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
-                  urgent ? 'text-rose-400 animate-pulse' : 'text-white/70'
+                  urgent ? 'text-rose-400 animate-pulse' : 'text-white/90'
                 }`}
               >
                 {remainingSec}s
@@ -182,7 +205,7 @@ export function PlayerCard({
                   />
                 );
               })}
-              {seat.missedTurns > 0 && seat.status === 'active' && (
+              {seat.missedTurns > 0 && !showKickControl && seat.status === 'active' && (
                 <span
                   className={`ml-1 text-[10px] font-semibold tabular-nums ${
                     seat.missedTurns >= MISSES_TO_UNLOCK_KICK ? 'text-rose-400' : 'text-amber-400'
