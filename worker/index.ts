@@ -262,10 +262,12 @@ export class LudoRoom extends DurableObject<RoomEnv> {
   }
 
   webSocketClose(ws: WebSocket) {
+    // Finish a peer-initiated close promptly on runtimes that leave it pending.
+    if (ws.readyState === WebSocket.CLOSING) ws.close(1000);
     return this.runExclusive(() => this.disconnect(ws, false));
   }
 
   webSocketError(ws: WebSocket) {
-    return this.webSocketClose(ws);
+    return this.runExclusive(() => this.disconnect(ws, false));
   }
 }
