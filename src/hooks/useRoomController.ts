@@ -35,7 +35,10 @@ import {
 } from '../game/fairDice';
 import { getOrCreateClientId, loadSavedProfile, pickRandomEmoji, saveProfile } from '../game/colors';
 import { generateRoomCode, normalizeRoomCode, readRoomCodeFromUrl, setRoomCodeInUrl } from '../net/roomUrl';
-import { isCurrentTurn, mergeUpdate, newerState, nextHost, rebaseDeadlines, stateMessage, turnId } from '../net/sync';
+import {
+  HOST_TIMEOUT_MS, isCurrentTurn, mergeUpdate, newerState, nextHost,
+  rebaseDeadlines, recoveryMode, stateMessage, turnId,
+} from '../net/sync';
 import { RoomTransport } from '../net/transport';
 import { sfx } from '../audio/sfx';
 
@@ -788,15 +791,20 @@ export function useRoomController() {
   }, [pushToast]);
   observeRef.current = observeStateEffects;
 
-  const becomeHost = useCallback(async (state: RoomState) => {
+  const becomeHost = useCallback(async (state: RoomState, provisional = false) => {
     const base = roomStateRef.current;
     if (!base || isHostRef.current || migratingRef.current === state) return;
     migratingRef.current = state;
     try {
       const pairs = await Promise.all(state.boards.map(() => createRollCommitment()));
       if (roomStateRef.current !== base || migratingRef.current !== state) return;
-      const migrated = cloneState(state);
       const now = Date.now();
+      // A PONG can arrive while the new commitments are being generated
+      // without changing the room snapshot. Explicit handoffs use a new state.
+      if (state === base && (now - lastHostHeartbeatRef.current <= HOST_TIMEOUT_MS || !navigator.onLine)) return;
+      const migrated = cloneState(state);
+      if (provisional) migrated.provisionalHost = { previousId: base.hostClientId, previousVersion: base.version };
+      else delete migrated.provisionalHost;
       migrated.hostClientId = clientIdRef.current;
       migrated.hostEpoch = (base.hostEpoch ?? 0) + 1;
       rebaseDeadlines(migrated, clockRef.current);
@@ -829,7 +837,7 @@ export function useRoomController() {
 
   const pingHost = useCallback(() => {
     const current = roomStateRef.current;
-    if (current && !isHostRef.current) {
+    if (current && (!isHostRef.current || current.provisionalHost)) {
       transportRef.current?.broadcast({
         kind: 'PING', clientId: clientIdRef.current, t: Date.now(),
         hostClientId: current.hostClientId, version: current.version, compactUpdates: true,
@@ -878,7 +886,8 @@ export function useRoomController() {
               hello(peerId);
               return;
             }
-            if (!newerState(local, msg.state)) {
+            const hostIsLive = isHostRef.current || now - lastHostHeartbeatRef.current <= HOST_TIMEOUT_MS;
+            if (!newerState(local, msg.state, hostIsLive)) {
               if (isHostRef.current && local && from !== myId && local.createdAt === msg.state.createdAt) {
                 snapshot(local, peerId);
               }
@@ -932,12 +941,18 @@ export function useRoomController() {
             if (!isHostRef.current || !local) return;
             transport.sendToPeer({ kind: 'PONG', targetClientId: from, t: msg.t, serverNowMs: now }, peerId);
             const seat = findPlayerSeat(local, from);
-            if (seat && seat.seat.status === 'active' && !seat.seat.connected) {
+            const confirmsHost = local.provisionalHost && msg.hostClientId === myId &&
+              (seat || local.spectators.some(sp => sp.clientId === from));
+            const reconnecting = seat && seat.seat.status === 'active' && !seat.seat.connected;
+            if (confirmsHost || reconnecting) {
               const next = cloneState(local);
-              const restored = next.boards[seat.boardId].seats[seat.seat.seatIndex]!;
-              restored.connected = true;
-              restored.disconnectedAtMs = null;
-              pushChatSystem(next, `${restored.emoji} ${restored.name} reconnected`, now);
+              if (confirmsHost) delete next.provisionalHost;
+              if (reconnecting) {
+                const restored = next.boards[seat.boardId].seats[seat.seat.seatIndex]!;
+                restored.connected = true;
+                restored.disconnectedAtMs = null;
+                pushChatSystem(next, `${restored.emoji} ${restored.name} reconnected`, now);
+              }
               commitHostState(next, true);
             } else if (msg.version !== local.version || (msg.hostClientId && msg.hostClientId !== myId)) {
               snapshot(local, peerId);
@@ -1219,15 +1234,13 @@ export function useRoomController() {
       if (!isHostRef.current) {
         pingHost();
         if (suspended) lastHostHeartbeatRef.current = now;
-        if (now - lastHostHeartbeatRef.current > 7000 && !migratingRef.current && navigator.onLine) {
-          const isLive = (id: string) => now - (lastSeenByClientRef.current.get(id) ?? 0) < 6000;
-          const successor = nextHost(current, id => id === myId || isLive(id));
-          // An isolated guest must not take over an otherwise connected group.
-          const other = nextHost(current, id => id !== myId);
-          if (successor === myId && (!other || nextHost(current, isLive))) void becomeHost(current);
-        }
+        const mode = recoveryMode(current, myId, now, lastHostHeartbeatRef.current,
+          lastSeenByClientRef.current, navigator.onLine);
+        if (mode && !migratingRef.current) void becomeHost(current, mode === 'provisional');
         return;
       }
+      // Keep probing for a surviving host during a network partition.
+      if (current.provisionalHost) pingHost();
       if (suspended) return;
 
       // With multiple network routes a peer leave event alone is inconclusive.

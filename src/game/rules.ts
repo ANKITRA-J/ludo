@@ -10,8 +10,9 @@ import { getBoardGeometry, getGlobalTrackIndex } from './boardGeometry.ts';
 import { getSeatColorIndex } from './colors.ts';
 
 export const ROLL_DURATION_MS = 500;
-export const AUTO_PLAY_DELAY_MS = ROLL_DURATION_MS + 280;
-export const AUTO_OPEN_FROM_BASE_DELAY_MS = ROLL_DURATION_MS + 800;
+// Include time for both the roll update and the player's tap to travel.
+export const AUTO_PLAY_DELAY_MS = ROLL_DURATION_MS + 700;
+export const AUTO_OPEN_FROM_BASE_DELAY_MS = ROLL_DURATION_MS + 1500;
 export const NO_MOVE_PASS_DELAY_MS = ROLL_DURATION_MS + 360;
 export const MAX_FAIRNESS_LOG = 80;
 export const MAX_CHAT_HISTORY = 80;

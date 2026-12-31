@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getBoardGeometry, getGlobalTrackIndex } from '../src/game/boardGeometry.ts';
 import {
-  advanceTurn, applyDiceRollToBoard, applyTokenMoveToBoard, applyTurnTimeoutToBoard,
+  ROLL_DURATION_MS, advanceTurn, applyDiceRollToBoard, applyTokenMoveToBoard, applyTurnTimeoutToBoard,
   createRoomState, createSeat, getLegalTokenMoves, moveInRoom, pushBoardEvent, pushChatSystem, rollId,
 } from '../src/game/rules.ts';
 import { layoutTokens } from '../src/game/tokenLayout.ts';
 import {
-  isCurrentTurn, newerState, nextHost, rebaseDeadlines, mergeUpdate, stateMessage, turnId,
+  isCurrentTurn, newerState, nextHost, rebaseDeadlines, recoveryMode, mergeUpdate, stateMessage, turnId,
 } from '../src/net/sync.ts';
 
 function room(n = 4, count = 4) {
@@ -168,6 +168,60 @@ test('host recovery excludes the missing host, preserves timers and rejects old 
   assert.ok(newerState(state, migrated));
   assert.ok(!newerState(migrated, { ...state, version: 3 }));
   assert.ok(!newerState(migrated, { ...migrated, version: 1 }));
+});
+
+test('host election waits for stale peers, prefers a live successor and skips offline guests', () => {
+  const state = room();
+  state.boards[0].seats[3] = null;
+  const seen = new Map([['p1', 950]]);
+  const elect = (id, now, online = true) => recoveryMode(state, id, now, 1000, seen, online);
+  assert.equal(elect('p2', 7900), null);
+  assert.equal(elect('p2', 8900), null);
+  assert.equal(elect('p2', 16999), null);
+  assert.equal(elect('p2', 17000), 'provisional');
+  assert.equal(elect('p2', 22000, false), null);
+  seen.set('p1', 21000);
+  assert.equal(elect('p2', 22000), null);
+  seen.set('p2', 21000);
+  assert.equal(elect('p1', 22000), 'normal');
+  assert.equal(elect('p0', 22000), null);
+  assert.equal(elect('unknown', 22000), null);
+  assert.equal(recoveryMode(room(2), 'p1', 8200, 1000, new Map(), true), 'normal');
+});
+
+test('a provisional host yields to the live room without letting old snapshots undo a confirmed migration', () => {
+  const active = room();
+  active.version = 7;
+  const solo = {
+    ...active, version: 10, hostEpoch: 1, hostClientId: 'p2',
+    provisionalHost: { previousId: active.hostClientId, previousVersion: active.version },
+  };
+  assert.equal(newerState(active, solo, true), false);
+  assert.equal(newerState(active, solo, false), true);
+  assert.equal(newerState(solo, active, true), true);
+  assert.equal(newerState(solo, { ...active, version: 6 }, true), false);
+  assert.equal(newerState(solo, { ...active, hostClientId: 'p3' }, true), false);
+  const confirmed = { ...solo, version: 11, provisionalHost: undefined };
+  assert.equal(newerState(solo, confirmed, true), true);
+  assert.equal(newerState(confirmed, active, true), false);
+  assert.equal(newerState({ ...solo, hostEpoch: 3 }, active), false);
+});
+
+test('players can pick a base pawn after landing and only forced moves get a deadline', () => {
+  const state = room();
+  const board = state.boards[0];
+  const start = 1000;
+  applyDiceRollToBoard(board, 0, 6, 20, true, start);
+  assert.equal(board.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 1500);
+  assert.ok(moveInRoom(state, board, 3, start + ROLL_DURATION_MS + 1300, false));
+  assert.deepEqual(board.seats[0].tokens, [-1, -1, -1, 0]);
+  assert.equal(board.autoPlayPendingAtMs, null);
+  applyDiceRollToBoard(board, 0, 6, 20, true, 3200);
+  assert.equal(board.autoPlayPendingAtMs, null);
+  const other = room().boards[0];
+  other.seats[0].tokens[0] = 1;
+  applyDiceRollToBoard(other, 0, 2, 20, true, start);
+  assert.equal(other.autoPlayPendingAtMs, start + ROLL_DURATION_MS + 700);
 });
 
 test('automatic and manual captures return pieces and explain the move in chat exactly once', () => {

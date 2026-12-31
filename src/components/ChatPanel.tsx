@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { MessageSquare, Send, X } from 'lucide-react';
 import type { ChatMessage } from '../types/game';
 import { getSeatColor } from '../game/colors';
@@ -15,11 +15,12 @@ export function ChatPanel({ messages, myClientId, onSend, onClose, compactHeader
   const [draft, setDraft] = useState('');
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  // Revealing a roll can insert a line above a newer chat message.
+  useLayoutEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages.at(-1)?.id]);
+  }, [messages.length, messages.at(-1)?.id]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

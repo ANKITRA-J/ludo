@@ -7,7 +7,7 @@ interface Dice3DProps {
   value: number | null;
   rollSeq: number;
   spinning: boolean;
-  onRollSettled: (seq: number) => void;
+  onRollSettled: () => void;
   accentColor: string;
   canRoll: boolean;
   onRoll: () => void;
@@ -201,6 +201,22 @@ function renderDieFrame(
     ctx.fillStyle = innerHighlight;
     ctx.fill();
 
+    // Light the lip from above, fading it in as a face turns square to the viewer.
+    const front = clampUnit((n[2] - 0.84) / 0.16);
+    if (front > 0) {
+      ctx.save();
+      ctx.clip();
+      const bevel = ctx.createLinearGradient(projCenterX, projCenterY - half, projCenterX, projCenterY + half);
+      bevel.addColorStop(0, 'rgba(255,255,255,0.96)');
+      bevel.addColorStop(0.45, 'rgba(209,215,232,0.36)');
+      bevel.addColorStop(1, 'rgba(112,93,81,0.48)');
+      ctx.globalAlpha = front;
+      ctx.lineWidth = cubeSize * 0.105;
+      ctx.strokeStyle = bevel;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const pips = PIP_MAP[f.value];
     const isOne = f.value === 1;
     const pr = cubeSize * (isOne ? 0.125 : 0.09);
@@ -272,7 +288,7 @@ export function Dice3D({
   useLayoutEffect(() => {
     if (!spinning) return;
     if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      onRollSettled(rollSeq);
+      onRollSettled();
       return;
     }
 
@@ -290,7 +306,7 @@ export function Dice3D({
     const settle = () => {
       if (done) return;
       cleanup();
-      onRollSettled(rollSeq);
+      onRollSettled();
     };
 
     sfx.playDiceRattle();

@@ -69,10 +69,25 @@ export function mergeUpdate(local: RoomState | null, msg: Extract<Snapshot, { ki
   };
 }
 
-export function newerState(local: RoomState | null, next: RoomState): boolean {
+export const HOST_TIMEOUT_MS = 7000;
+export const SOLO_RECOVERY_MS = 16000;
+
+export function newerState(local: RoomState | null, next: RoomState, hostIsLive = false): boolean {
   if (!local) return true;
   if (next.roomCode !== local.roomCode || next.createdAt !== local.createdAt) return false;
   const epoch = (next.hostEpoch ?? 0) - (local.hostEpoch ?? 0);
+  if (local.hostClientId !== next.hostClientId) {
+    // A network partition can look exactly like every other player leaving.
+    // A lone peer cannot replace an established, responsive room on reconnect.
+    if (!local.provisionalHost && next.provisionalHost && hostIsLive) return false;
+    if (local.provisionalHost && !next.provisionalHost) {
+      if (epoch >= 0) return true;
+      // Only the previous host can reclaim its epoch, and only from a
+      // snapshot at least as recent as the takeover point.
+      return epoch === -1 && next.hostClientId === local.provisionalHost.previousId &&
+        next.version >= local.provisionalHost.previousVersion;
+    }
+  }
   if (epoch !== 0) return epoch > 0;
   if (next.version !== local.version) return next.version > local.version;
   return next.hostClientId < local.hostClientId;
@@ -87,6 +102,20 @@ export function nextHost(state: RoomState, eligible: (clientId: string) => boole
   }
   return candidates.filter(c => c.clientId !== state.hostClientId && c.connected && eligible(c.clientId))
     .sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId))[0]?.clientId;
+}
+
+export function recoveryMode(
+  state: RoomState, myId: string, now: number, heartbeat: number,
+  lastSeen: ReadonlyMap<string, number>, online: boolean,
+): 'normal' | 'provisional' | null {
+  const silence = now - heartbeat;
+  if (!online || silence <= HOST_TIMEOUT_MS) return null;
+  const livePeer = (id: string) => id !== myId && now - (lastSeen.get(id) ?? -Infinity) < 6000;
+  if (nextHost(state, id => id === myId || livePeer(id)) !== myId) return null;
+  if (!nextHost(state, id => id !== myId) || nextHost(state, livePeer)) return 'normal';
+  // Everyone else still appears connected in the last snapshot, but nobody
+  // is pinging. Give the other peers an extra grace period before continuing.
+  return silence >= SOLO_RECOVERY_MS ? 'provisional' : null;
 }
 
 // Host deadlines are wall-clock times. Preserve remaining durations when the

@@ -138,6 +138,8 @@ export interface RoomState {
   version: number;
   hostClientId: string;
   hostEpoch?: number;
+  // A lone survivor yields to a reachable host until another member acknowledges it.
+  provisionalHost?: { previousId: string; previousVersion: number };
   phase: RoomPhase;
   config: RoomConfig;
   boards: BoardState[];

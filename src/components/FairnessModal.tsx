@@ -6,6 +6,7 @@ import { getSeatColor } from '../game/colors';
 
 interface FairnessModalProps {
   board: BoardState;
+  dieSpinning: boolean;
   onClose: () => void;
 }
 
@@ -15,16 +16,19 @@ interface VerificationResult {
   recomputedValue: number;
 }
 
-export function FairnessModal({ board, onClose }: FairnessModalProps) {
+export function FairnessModal({ board, dieSpinning, onClose }: FairnessModalProps) {
   const [results, setResults] = useState<Record<number, VerificationResult>>({});
   const [verifying, setVerifying] = useState(false);
 
-  const logs = [...board.fairnessLog].reverse();
+  // The history, distribution and verification must all reveal the same rolls.
+  const logs = useMemo(() => board.fairnessLog
+    .filter(rec => !dieSpinning || rec.rollSeq !== board.rollSeq)
+    .reverse(), [board.fairnessLog, board.rollSeq, dieSpinning]);
 
   // Per-player pure luck distribution across faces 1..6
   const playerStats = useMemo(() => {
     const map = new Map<number, { name: string; emoji: string; colorIndex: number; counts: number[]; total: number }>();
-    for (const rec of board.fairnessLog) {
+    for (const rec of logs) {
       const seat = board.seats[rec.seatIndex];
       const existing = map.get(rec.seatIndex) ?? {
         name: seat?.name ?? rec.rollerName,
@@ -40,7 +44,7 @@ export function FairnessModal({ board, onClose }: FairnessModalProps) {
       map.set(rec.seatIndex, existing);
     }
     return Array.from(map.entries()).map(([seatIndex, v]) => ({ seatIndex, ...v }));
-  }, [board.fairnessLog, board.seats]);
+  }, [logs, board.seats]);
 
   useEffect(() => {
     let alive = true;
@@ -60,7 +64,7 @@ export function FairnessModal({ board, onClose }: FairnessModalProps) {
     return () => {
       alive = false;
     };
-  }, [board.rollSeq]);
+  }, [logs]);
 
   const allValid =
     logs.length > 0 &&

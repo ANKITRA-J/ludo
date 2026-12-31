@@ -13,7 +13,7 @@ interface LudoBoardProps {
   myClientId: string;
   clockOffsetMs: number;
   dieSpinning: boolean;
-  onRollSettled: (seq: number) => void;
+  onRollSettled: () => void;
   turnTimerSec: number;
   onRollDice: () => void;
   onMoveToken: (tokenIndex: number) => void;

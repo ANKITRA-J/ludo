@@ -396,7 +396,7 @@ export function GameView({
         </div>
       )}
 
-      {showFairness && <FairnessModal board={board} onClose={() => setShowFairness(false)} />}
+      {showFairness && <FairnessModal board={board} dieSpinning={dieSpinning} onClose={() => setShowFairness(false)} />}
 
       {roomState.phase === 'finished' && (
         <PodiumModal
